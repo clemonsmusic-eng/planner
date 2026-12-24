@@ -44,6 +44,12 @@ export function errorDetail(e: unknown): string {
 export function errorSummary(e: unknown): string {
   const raw = errorDetail(e);
 
+  if (/address/i.test(raw) && /crm_contacts/i.test(raw) && /PGRST204|42703|column/i.test(raw)) {
+    return 'Contact addresses cannot sync. Ask an administrator to check migration 0004_contact_address.sql.';
+  }
+  if (/quotaexceeded|exceeded the quota|storage quota/i.test(raw)) {
+    return 'Browser storage is full. Keep this window open, download a project backup and free space before retrying.';
+  }
   // The tables are not there. Overwhelmingly the first-run failure: accounts
   // were set up from 0001 and the second migration never got run.
   if (/PGRST205/.test(raw) || /could not find the table/i.test(raw) || /does not exist/i.test(raw)) {

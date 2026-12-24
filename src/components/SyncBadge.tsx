@@ -10,7 +10,7 @@ import { useSync, syncSummary } from '../lib/sync/useSync';
  */
 export function SyncBadge() {
   const state = useSync();
-  if (state.phase === 'off' || state.phase === 'idle' || state.phase === 'syncing') return null;
+  if (state.phase === 'off' || (state.phase === 'idle' && !state.pending) || state.phase === 'syncing') return null;
 
   const tone =
     state.phase === 'conflict' || state.phase === 'error'

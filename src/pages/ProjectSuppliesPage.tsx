@@ -6,7 +6,7 @@ import { normalizeDocuments } from '../lib/documents';
 import {
   visibleCategories,
   availableOf,
-  newUsageEntry,
+  adjustUsage,
   normalizeUsage,
   usedEverywhere,
   usedOnProject,
@@ -52,21 +52,7 @@ export function ProjectSuppliesPage() {
   function draw(supplyId: string, delta: number) {
     updateDocuments(activeProject!.id, (d) => {
       const current = normalizeUsage(d.supplyUsage);
-      const today = new Date().toISOString().slice(0, 10);
-      const existing = current.find((u) => u.supplyId === supplyId && u.date === today && !u.note);
-
-      if (existing) {
-        const quantity = existing.quantity + delta;
-        return {
-          ...d,
-          supplyUsage:
-            quantity > 0
-              ? current.map((u) => (u.id === existing.id ? { ...u, quantity } : u))
-              : current.filter((u) => u.id !== existing.id),
-        };
-      }
-      if (delta <= 0) return d;
-      return { ...d, supplyUsage: [...current, newUsageEntry(supplyId, delta)] };
+      return { ...d, supplyUsage: adjustUsage(current, supplyId, delta) };
     });
   }
 

@@ -1,3 +1,4 @@
+import { ProjectBackup } from './ProjectBackup';
 import { useEffect, useState } from 'react';
 import { useSync, syncSummary } from '../lib/sync/useSync';
 import { adoptServer, isAdopted, serverIsEmpty, sync, uploadEverything, type Conflict } from '../lib/sync/engine';
@@ -27,9 +28,11 @@ export function SyncPanel() {
 
   useEffect(() => {
     let live = true;
-    void serverIsEmpty().then((v) => { if (live) setEmpty(v); });
+    if (!unlinked) return;
+    void serverIsEmpty().then(v => { if (live) setEmpty(v); })
+      .catch(() => { if (live) setEmpty(null); });
     return () => { live = false; };
-  }, [state.lastSyncedAt]);
+  }, [state.lastSyncedAt, unlinked]);
 
   const tone =
     state.phase === 'conflict' || state.phase === 'error'
@@ -56,6 +59,8 @@ export function SyncPanel() {
         )}
       </div>
 
+      <ProjectBackup />
+
       {state.conflicts.length > 0 && (
         <div className="space-y-2">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-ios-gray-500">
@@ -78,21 +83,23 @@ export function SyncPanel() {
           <div>
             <p className="text-sm font-semibold text-teal-900">Join this device</p>
             <p className="text-xs text-ios-gray-600 leading-snug mt-0.5">
-              {empty === true
+              {empty === null
+                ? 'Server contents unverified. Check your connection and reopen Sync before choosing a copy.'
+                : empty === true
                 ? 'Nothing has been uploaded yet. Start from the device holding the projects everyone should have — usually the office computer — and the rest take their copy from it.'
                 : 'The server already has data. Take its copy unless this is the device whose projects everyone should be working from.'}
             </p>
           </div>
           <button
             onClick={() => setConfirm('upload')}
-            disabled={state.phase === 'syncing'}
+            disabled={empty === null || state.phase === 'syncing'}
             className="w-full min-h-[44px] rounded-xl bg-teal-600 text-white font-semibold disabled:opacity-50"
           >
             Upload this device to the server
           </button>
           <button
             onClick={() => setConfirm('adopt')}
-            disabled={state.phase === 'syncing'}
+            disabled={empty === null || state.phase === 'syncing'}
             className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 text-teal-700 font-semibold disabled:opacity-50"
           >
             Use the server's copy instead

@@ -13,7 +13,7 @@ import { SyncPanel } from '../components/SyncPanel';
 import type { ServiceCategory } from '../types';
 import { FloatingSaveButton, FloatingSaveSpacer } from '../components/FloatingSaveButton';
 import type { AvailabilitySlot, PhaseId, MemberPhaseRole, MemberPhaseRoles, RoleType, TeamMember, TeamMemberAvailability, PhaseTemplate, ListCategory, ExperienceLevel, AuctionAppSettings, TimeOffRequest, ChecklistTemplateSection, ChecklistTemplateItem, ChecklistAnchor, ChecklistOwner } from '../types';
-import { formatDateLabel } from '../lib/dateUtils';
+import { formatDateLabel, toISODate } from '../lib/dateUtils';
 import { ANCHOR_LABELS, CHECKLIST_OWNERS, DEFAULT_CHECKLIST_TEMPLATE } from '../lib/checklistData';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -364,7 +364,7 @@ function TimeOffSection({
   const [adding, setAdding] = useState(false);
 
   const periods = member.timeOff ?? [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = toISODate(new Date());
 
   function addPeriod() {
     if (!startDate || !endDate || endDate < startDate) return;

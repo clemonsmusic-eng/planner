@@ -1,3 +1,4 @@
+import { toISODate } from './dateUtils';
 import type { ProjectDocuments, SupplyItem, SupplyUsage } from '../types';
 
 /**
@@ -183,7 +184,20 @@ export function newUsageEntry(supplyId: string, quantity: number, note = ''): Su
     id: `use-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     supplyId,
     quantity,
-    date: new Date().toISOString().slice(0, 10),
+    date: toISODate(new Date()),
     note,
   };
+}
+
+// Undo today's quick entry first, then return from the most recent earlier draw.
+export function adjustUsage(current: SupplyUsage[], supplyId: string, delta: number): SupplyUsage[] {
+  const today = toISODate(new Date());
+  const matching = current.filter(u => u.supplyId === supplyId && u.quantity > 0);
+  const entry = matching.find(u => u.date === today && !u.note) ??
+    (delta < 0 ? matching.sort((a, b) => b.date.localeCompare(a.date))[0] : undefined);
+  if (!entry) return delta > 0 ? [...current, newUsageEntry(supplyId, delta)] : current;
+  const quantity = entry.quantity + delta;
+  return quantity > 0
+    ? current.map(u => u === entry ? { ...u, quantity } : u)
+    : current.filter(u => u !== entry);
 }

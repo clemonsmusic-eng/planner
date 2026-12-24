@@ -1,3 +1,4 @@
+import { plannerStorage } from './durableStorage';
 import { DEFAULT_PASSCODES, type AccessLevel, type Passcodes } from './access';
 import type { CrmContact, Project, TeamMember, PhaseTemplate, ListCategory, RoleType, MemberPhaseRole, AuctionAppSettings, ChecklistTemplateSection, SupplyItem, ShiftTimeSettings, ServiceCategory } from '../types';
 import {
@@ -37,7 +38,7 @@ const STORAGE_KEY_CRM              = 'st-planner-crm';
 
 export function loadProjects(): Project[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_PROJECTS);
+    const raw = plannerStorage.getItem(STORAGE_KEY_PROJECTS);
     if (!raw) return [];
     return (JSON.parse(raw) as Project[]).map(p => ({
       ...p,
@@ -69,7 +70,7 @@ export function loadProjects(): Project[] {
 
 export function saveProjectsLocal(projects: Project[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
+    plannerStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
   } catch (e) {
     console.error('Failed to save projects', e);
   }
@@ -79,7 +80,7 @@ export function saveProjectsLocal(projects: Project[]): void {
 
 export function loadTeamMembers(): TeamMember[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_TEAM);
+    const raw = plannerStorage.getItem(STORAGE_KEY_TEAM);
     if (!raw) return DEFAULT_TEAM_MEMBERS;
     const ALL_PHASE_IDS = ['phase-1','phase-2','phase-3','phase-4-1','phase-4-2','phase-5-1','phase-5-2','phase-6','phase-lot-prep','phase-pickup-prep','phase-7'] as const;
     type AnyMember = TeamMember & { roles?: string[]; shiftRoles?: Record<string, string> };
@@ -136,7 +137,7 @@ export function loadTeamMembers(): TeamMember[] {
 
 export function saveTeamMembersLocal(members: TeamMember[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_TEAM, JSON.stringify(members));
+    plannerStorage.setItem(STORAGE_KEY_TEAM, JSON.stringify(members));
   } catch (e) {
     console.error('Failed to save team members', e);
   }
@@ -146,7 +147,7 @@ export function saveTeamMembersLocal(members: TeamMember[]): void {
 
 export function loadCommunities(): string[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_COMMUNITIES);
+    const raw = plannerStorage.getItem(STORAGE_KEY_COMMUNITIES);
     if (raw) return JSON.parse(raw) as string[];
   } catch {}
   return [...DEFAULT_COMMUNITIES];
@@ -156,7 +157,7 @@ export function loadCommunities(): string[] {
 
 export function loadLists(): ListCategory[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_LISTS);
+    const raw = plannerStorage.getItem(STORAGE_KEY_LISTS);
     if (raw) {
       const data = JSON.parse(raw) as ListCategory[];
       // Migrate: if stored data is the old 23-list format (missing the shift hours
@@ -209,7 +210,7 @@ export function loadLists(): ListCategory[] {
 
 export function saveListsLocal(lists: ListCategory[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_LISTS, JSON.stringify(lists));
+    plannerStorage.setItem(STORAGE_KEY_LISTS, JSON.stringify(lists));
   } catch (e) {
     console.error('Failed to save lists', e);
   }
@@ -219,7 +220,7 @@ export function saveListsLocal(lists: ListCategory[]): void {
 
 export function loadPhaseTemplates(): PhaseTemplate[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_PHASE_TEMPLATES);
+    const raw = plannerStorage.getItem(STORAGE_KEY_PHASE_TEMPLATES);
     if (raw) {
       // Migrate legacy templates that used `hours`/`teamSize` single fields
       type LegacyTemplate = PhaseTemplate & { hours?: number; teamSize?: number };
@@ -251,7 +252,7 @@ export function loadPhaseTemplates(): PhaseTemplate[] {
 
 export function savePhaseTemplatesLocal(templates: PhaseTemplate[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_PHASE_TEMPLATES, JSON.stringify(templates));
+    plannerStorage.setItem(STORAGE_KEY_PHASE_TEMPLATES, JSON.stringify(templates));
   } catch (e) {
     console.error('Failed to save phase templates', e);
   }
@@ -263,7 +264,7 @@ const DEFAULT_AUCTION_SETTINGS: AuctionAppSettings = { hourlyRate: 95, performan
 
 export function loadAuctionSettings(): AuctionAppSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_AUCTION_SETTINGS);
+    const raw = plannerStorage.getItem(STORAGE_KEY_AUCTION_SETTINGS);
     if (raw) return { ...DEFAULT_AUCTION_SETTINGS, ...JSON.parse(raw) };
   } catch {}
   return { ...DEFAULT_AUCTION_SETTINGS };
@@ -271,7 +272,7 @@ export function loadAuctionSettings(): AuctionAppSettings {
 
 export function saveAuctionSettingsLocal(settings: AuctionAppSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY_AUCTION_SETTINGS, JSON.stringify(settings));
+    plannerStorage.setItem(STORAGE_KEY_AUCTION_SETTINGS, JSON.stringify(settings));
   } catch (e) {
     console.error('Failed to save auction settings', e);
   }
@@ -285,7 +286,7 @@ function cloneChecklistTemplate(template: ChecklistTemplateSection[]): Checklist
 
 export function loadChecklistTemplate(): ChecklistTemplateSection[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_CHECKLIST);
+    const raw = plannerStorage.getItem(STORAGE_KEY_CHECKLIST);
     if (raw) {
       const parsed = JSON.parse(raw) as ChecklistTemplateSection[];
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -307,7 +308,7 @@ export function loadChecklistTemplate(): ChecklistTemplateSection[] {
 
 export function saveChecklistTemplateLocal(template: ChecklistTemplateSection[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_CHECKLIST, JSON.stringify(template));
+    plannerStorage.setItem(STORAGE_KEY_CHECKLIST, JSON.stringify(template));
   } catch (e) {
     console.error('Failed to save checklist template', e);
   }
@@ -317,7 +318,7 @@ export function saveChecklistTemplateLocal(template: ChecklistTemplateSection[])
 
 export function loadSupplies(): SupplyItem[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SUPPLIES);
+    const raw = plannerStorage.getItem(STORAGE_KEY_SUPPLIES);
     // An empty stored list is a real state — the Director may have cleared it —
     // so only a missing key falls back to the defaults.
     if (raw !== null) return normalizeSupplies(JSON.parse(raw) as SupplyItem[]).filter(Boolean);
@@ -327,7 +328,7 @@ export function loadSupplies(): SupplyItem[] {
 
 export function saveSuppliesLocal(supplies: SupplyItem[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_SUPPLIES, JSON.stringify(supplies));
+    plannerStorage.setItem(STORAGE_KEY_SUPPLIES, JSON.stringify(supplies));
   } catch (e) {
     console.error('Failed to save supplies', e);
   }
@@ -335,7 +336,7 @@ export function saveSuppliesLocal(supplies: SupplyItem[]): void {
 
 export function loadSupplyCategories(): string[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SUPPLY_CATS);
+    const raw = plannerStorage.getItem(STORAGE_KEY_SUPPLY_CATS);
     if (raw !== null) return normalizeCategories(JSON.parse(raw) as string[]);
   } catch {}
   return [...DEFAULT_SUPPLY_CATEGORIES];
@@ -343,7 +344,7 @@ export function loadSupplyCategories(): string[] {
 
 export function saveSupplyCategoriesLocal(categories: string[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_SUPPLY_CATS, JSON.stringify(categories));
+    plannerStorage.setItem(STORAGE_KEY_SUPPLY_CATS, JSON.stringify(categories));
   } catch (e) {
     console.error('Failed to save supply categories', e);
   }
@@ -361,7 +362,7 @@ function validTime(v: unknown, fallback: string): string {
 
 export function loadShiftTimes(): ShiftTimeSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SHIFT_TIMES);
+    const raw = plannerStorage.getItem(STORAGE_KEY_SHIFT_TIMES);
     if (!raw) return { ...DEFAULT_SHIFT_TIMES };
     const parsed = JSON.parse(raw) as Partial<ShiftTimeSettings>;
     return {
@@ -375,7 +376,7 @@ export function loadShiftTimes(): ShiftTimeSettings {
 
 export function saveShiftTimesLocal(times: ShiftTimeSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY_SHIFT_TIMES, JSON.stringify(times));
+    plannerStorage.setItem(STORAGE_KEY_SHIFT_TIMES, JSON.stringify(times));
   } catch (e) {
     console.error('Failed to save shift times', e);
   }
@@ -391,7 +392,7 @@ export function saveShiftTimesLocal(times: ShiftTimeSettings): void {
  */
 export function loadSettingsOrder(): SettingsOrder {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SETTINGS_ORDER);
+    const raw = plannerStorage.getItem(STORAGE_KEY_SETTINGS_ORDER);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? (parsed as SettingsOrder) : {};
@@ -402,7 +403,7 @@ export function loadSettingsOrder(): SettingsOrder {
 
 export function saveSettingsOrder(order: SettingsOrder): void {
   try {
-    localStorage.setItem(STORAGE_KEY_SETTINGS_ORDER, JSON.stringify(order));
+    plannerStorage.setItem(STORAGE_KEY_SETTINGS_ORDER, JSON.stringify(order));
   } catch (e) {
     console.error('Failed to save settings order', e);
   }
@@ -413,7 +414,7 @@ export function saveSettingsOrder(order: SettingsOrder): void {
 
 export function loadServices(): ServiceCategory[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_SERVICES);
+    const raw = plannerStorage.getItem(STORAGE_KEY_SERVICES);
     if (!raw) return SERVICE_CATALOG.map((c) => ({ ...c, services: [...c.services] }));
     const parsed = JSON.parse(raw) as ServiceCategory[];
     if (!Array.isArray(parsed) || parsed.length === 0) {
@@ -429,7 +430,7 @@ export function loadServices(): ServiceCategory[] {
 
 export function saveServicesLocal(services: ServiceCategory[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_SERVICES, JSON.stringify(services));
+    plannerStorage.setItem(STORAGE_KEY_SERVICES, JSON.stringify(services));
   } catch (e) {
     console.error('Failed to save services', e);
   }
@@ -460,7 +461,7 @@ const DEFAULT_ACCESS: AccessState = { level: 'team', passcodes: DEFAULT_PASSCODE
 
 export function loadAccess(): AccessState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_ACCESS);
+    const raw = plannerStorage.getItem(STORAGE_KEY_ACCESS);
     if (!raw) return DEFAULT_ACCESS;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const level = parsed.level;
@@ -486,7 +487,7 @@ export function loadAccess(): AccessState {
 
 export function saveAccess(access: AccessState): void {
   try {
-    localStorage.setItem(STORAGE_KEY_ACCESS, JSON.stringify(access));
+    plannerStorage.setItem(STORAGE_KEY_ACCESS, JSON.stringify(access));
   } catch {
     /* storage full or blocked; the level simply won't persist */
   }
@@ -503,7 +504,7 @@ export function saveAccess(access: AccessState): void {
 export function loadCrmContacts(): CrmContact[] {
   let contacts: CrmContact[] = [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_CRM);
+    const raw = plannerStorage.getItem(STORAGE_KEY_CRM);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -526,7 +527,7 @@ export function loadCrmContacts(): CrmContact[] {
 const STORAGE_KEY_COMMUNITIES_MIGRATED = 'st-planner-communities-in-crm';
 function migrateCommunitiesIntoCrm(contacts: CrmContact[]): CrmContact[] {
   try {
-    if (localStorage.getItem(STORAGE_KEY_COMMUNITIES_MIGRATED)) return contacts;
+    if (plannerStorage.getItem(STORAGE_KEY_COMMUNITIES_MIGRATED)) return contacts;
     const have = new Set(
       contacts.map((c) => (c.company || c.name).trim().toLowerCase()).filter(Boolean)
     );
@@ -550,7 +551,7 @@ function migrateCommunitiesIntoCrm(contacts: CrmContact[]): CrmContact[] {
       }));
     const merged = added.length > 0 ? [...contacts, ...added] : contacts;
     if (added.length > 0) saveCrmContactsLocal(merged);
-    localStorage.setItem(STORAGE_KEY_COMMUNITIES_MIGRATED, '1');
+    plannerStorage.setItem(STORAGE_KEY_COMMUNITIES_MIGRATED, '1');
     return merged;
   } catch {
     return contacts;
@@ -559,7 +560,7 @@ function migrateCommunitiesIntoCrm(contacts: CrmContact[]): CrmContact[] {
 
 export function saveCrmContactsLocal(contacts: CrmContact[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY_CRM, JSON.stringify(contacts));
+    plannerStorage.setItem(STORAGE_KEY_CRM, JSON.stringify(contacts));
   } catch {
     /* storage full or blocked */
   }

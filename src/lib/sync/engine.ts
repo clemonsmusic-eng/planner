@@ -1,8 +1,9 @@
+import { flushStorage } from '../durableStorage';
 import { supabase } from '../supabase';
 import { observeSaves } from '../storage';
 import { ENTITIES, entityByKey, type Entity } from './entities';
 import {
-  clearBaseline, clearOutbox, dequeue, enqueue, getBaseline,
+  clearBaseline, dequeue, enqueue, getBaseline,
   readOutbox, setBaseline, setBaselines, type Pending,
 } from './outbox';
 import { errorDetail, errorSummary } from './errors';
@@ -35,6 +36,7 @@ export interface Conflict {
   id: string;
   label: string;
   /** What this device holds, and what the server holds, for the sheet to show. */
+  revision?: string;
   mine: unknown;
   theirs: unknown;
   describe: { mine: string; theirs: string };
@@ -156,7 +158,7 @@ function schedulePush() {
 
 async function pushOne(pending: Pending): Promise<Conflict | null> {
   const entity = entityByKey.get(pending.entity);
-  if (!entity || !supabase) return null;
+  if (!entity || !supabase) throw new Error('Cannot upload this kind of change.');
 
   if (pending.op === 'delete') {
     const { error } = await supabase.from(entity.table).delete().eq('id', pending.id);
@@ -191,11 +193,12 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
       setBaseline(pending.entity, pending.id, (data[0] as any).updated_at);
       return null;
     }
-    const { data: theirs } = await supabase
+    const { data: theirs, error: lookupError } = await supabase
       .from(entity.table)
       .select('*')
       .eq('id', pending.id)
       .maybeSingle();
+    if (lookupError) throw lookupError;
     // Gone from the server entirely: somebody deleted it while this device was
     // away. Treated as a conflict too, since silently recreating it would undo
     // a deliberate delete.
@@ -203,6 +206,7 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
       entity: pending.entity,
       id: pending.id,
       label: entity.label,
+      revision: pending.revision,
       mine: item,
       theirs: theirs ? entity.fromRow(theirs as any) : null,
       describe: describe(entity, item, theirs ? entity.fromRow(theirs as any) : null),
@@ -230,8 +234,13 @@ function describe(entity: Entity, mine: any, theirs: any): { mine: string; their
 
 // ─── Pulling ─────────────────────────────────────────────────────────────────
 
-async function pullAll(): Promise<void> {
-  if (!supabase) return;
+let generation = 0;
+let unlinkedEdits = 0;
+
+async function pullAll(session: number): Promise<boolean> {
+  if (!supabase) return false;
+  const edits = unlinkedEdits;
+  const staged: (() => void)[] = [];
   for (const entity of ENTITIES) {
     // Only the collections the user reorders carry a sort column; asking for
     // it on the others is a 400, not an ignored hint.
@@ -241,14 +250,22 @@ async function pullAll(): Promise<void> {
       : query);
     if (error) throw error;
     const rows = (data ?? []) as Record<string, any>[];
-    entity.applyLocal(rows.map((r) => entity.fromRow(r)));
-    setBaselines(rows.map((r) => ({ entity: entity.key, id: String(r.id), version: r.updated_at })));
+    const items = rows.map(r => entity.fromRow(r));
+    staged.push(() => {
+      entity.applyLocal(items);
+      setBaselines(rows.map(r => ({ entity: entity.key, id: String(r.id), version: r.updated_at })));
+    });
   }
+  // No awaits between the last queue check and applying the complete snapshot.
+  if (session !== generation || edits !== unlinkedEdits || readOutbox().length) return false;
+  for (const apply of staged) apply();
+  flushStorage();
   // Local storage is now the server's copy, so the diff baseline has to be too
   // — otherwise the next save would queue every row as changed.
   seedSnapshots();
   localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
   onPulled?.();
+  return true;
 }
 
 // ─── The round trip ──────────────────────────────────────────────────────────
@@ -258,17 +275,32 @@ let running: Promise<void> | null = null;
 export function sync(): Promise<void> {
   if (!supabase || state.phase === 'off' || !isAdopted()) return Promise.resolve();
   if (running) return running;
+  const session = generation;
   running = (async () => {
     emit({ phase: 'syncing', error: null, errorDetail: null });
+    // Let the caller store this promise before a synchronous storage error.
+    await Promise.resolve();
     try {
       const conflicts: Conflict[] = [];
-      const sent: Pending[] = [];
+      let failure: Error | undefined;
       for (const pending of readOutbox()) {
-        const clash = await pushOne(pending);
-        if (clash) conflicts.push(clash);
-        else sent.push(pending);
+        if (session !== generation) return;
+        try {
+          const clash = await pushOne(pending);
+          if (session !== generation) return;
+          if (clash) conflicts.push(clash);
+          else dequeue([pending]);
+        } catch (error) {
+          const label = entityByKey.get(pending.entity)?.label ?? pending.entity;
+          failure ??= new Error(label + ' — ' + errorDetail(error));
+        }
       }
-      dequeue(sent);
+      if (session !== generation) return;
+      flushStorage();
+      if (failure) {
+        emit({ conflicts });
+        throw failure;
+      }
 
       if (conflicts.length > 0) {
         // The pull is held back on purpose: replacing local now would wipe the
@@ -277,7 +309,13 @@ export function sync(): Promise<void> {
         return;
       }
 
-      await pullAll();
+      if (readOutbox().length || !(await pullAll(session))) {
+        if (session === generation) {
+          emit({ phase: 'idle', pending: readOutbox().length });
+          schedulePush();
+        }
+        return;
+      }
       emit({
         phase: 'idle',
         conflicts: [],
@@ -297,8 +335,10 @@ export function sync(): Promise<void> {
        * trip red. What is outstanding is counted and said instead.
        */
       const swept = await sweepFiles(loadProjects()).catch(() => null);
+      if (session !== generation) return;
       emit({ filesWaiting: swept ? swept.outstanding : await countOutstanding(loadProjects()) });
     } catch (e) {
+      if (session !== generation) return;
       const detail = errorDetail(e);
       const offline = /fetch|network|load failed/i.test(detail) || !navigator.onLine;
       emit({
@@ -309,6 +349,7 @@ export function sync(): Promise<void> {
       });
     } finally {
       running = null;
+      if (session !== generation && state.phase !== 'off') schedulePush();
     }
   })();
   return running;
@@ -321,7 +362,11 @@ export async function resolveKeepMine(conflict: Conflict): Promise<void> {
   if (!supabase) return;
   const entity = entityByKey.get(conflict.entity);
   if (!entity) return;
-  const { data } = await supabase.from(entity.table).select('updated_at').eq('id', conflict.id).maybeSingle();
+  const { data, error } = await supabase.from(entity.table).select('updated_at').eq('id', conflict.id).maybeSingle();
+  if (error) {
+    emit({ phase: 'error', error: errorSummary(error), errorDetail: errorDetail(error) });
+    return;
+  }
   setBaseline(conflict.entity, conflict.id, (data as any)?.updated_at);
   emit({ conflicts: state.conflicts.filter((c) => c !== conflict), phase: 'idle' });
   await sync();
@@ -329,7 +374,7 @@ export async function resolveKeepMine(conflict: Conflict): Promise<void> {
 
 /** Take the server's copy: drop the local change and let the pull bring it down. */
 export async function resolveTakeTheirs(conflict: Conflict): Promise<void> {
-  dequeue([{ entity: conflict.entity, id: conflict.id, op: 'upsert', at: '' }]);
+  dequeue([{ entity: conflict.entity, id: conflict.id, op: 'upsert', at: '', revision: conflict.revision }]);
   emit({
     conflicts: state.conflicts.filter((c) => c !== conflict),
     phase: 'idle',
@@ -343,9 +388,12 @@ export async function resolveTakeTheirs(conflict: Conflict): Promise<void> {
 /** Whether the server has anything in it yet. Decides which way the first sync runs. */
 export async function serverIsEmpty(): Promise<boolean> {
   if (!supabase) return false;
-  const { count } = await supabase.from('projects').select('id', { count: 'exact', head: true });
-  const { count: team } = await supabase.from('team_members').select('id', { count: 'exact', head: true });
-  return (count ?? 0) === 0 && (team ?? 0) === 0;
+  for (const entity of ENTITIES) {
+    const { count, error } = await supabase.from(entity.table).select('*', { count: 'exact', head: true });
+    if (error || typeof count !== 'number') throw error ?? new Error('Server count unavailable');
+    if (count > 0) return false;
+  }
+  return true;
 }
 
 /**
@@ -359,6 +407,8 @@ export async function uploadEverything(): Promise<void> {
   if (!supabase) return;
   emit({ phase: 'syncing', error: null });
   try {
+    const edits = unlinkedEdits;
+    const session = generation;
     clearBaseline();
     for (const entity of ENTITIES) {
       const items = entity.load();
@@ -370,7 +420,11 @@ export async function uploadEverything(): Promise<void> {
         entity: entity.key, id: String(r.id), version: r.updated_at,
       })));
     }
-    clearOutbox();
+    if (session !== generation) return;
+    if (edits !== unlinkedEdits || readOutbox().length) {
+      throw new Error('Changes made during setup are still on this device. Review them before retrying.');
+    }
+    flushStorage();
     seedSnapshots();
     markAdopted();
     localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
@@ -392,9 +446,7 @@ export async function adoptServer(): Promise<void> {
   if (!supabase) return;
   emit({ phase: 'syncing', error: null });
   try {
-    clearOutbox();
-    clearBaseline();
-    await pullAll();
+    if (!(await pullAll(generation))) throw new Error('Joining stopped to protect pending edits.');
     markAdopted();
     emit({
       phase: 'idle',
@@ -424,12 +476,9 @@ export async function start(): Promise<void> {
   if (!supabase) return;
   seedSnapshots();
 
-  /*
-   * An unadopted device watches and waits. Saves are not even observed yet:
-   * queueing edits that an adopt-from-server is about to discard would be
-   * misleading, and an upload sends everything regardless.
-   */
+  // Detect edits made while a first upload or download is in flight.
   if (!isAdopted()) {
+    observeSaves(() => { unlinkedEdits++; });
     emit({ phase: 'unlinked', pending: 0, conflicts: [], error: null, errorDetail: null });
     return;
   }
@@ -459,9 +508,16 @@ function beginLive(): void {
 
   poll = setInterval(() => { void sync(); }, 60_000);
   window.addEventListener('online', onBackOnline);
+  window.addEventListener('focus', onVisible);
+  document.addEventListener('visibilitychange', onVisible);
 }
 
 export function stop(): void {
+  generation++;
+  if (pushTimer) clearTimeout(pushTimer);
+  if (pullTimer) clearTimeout(pullTimer);
+  window.removeEventListener('focus', onVisible);
+  document.removeEventListener('visibilitychange', onVisible);
   observeSaves(null);
   channel?.unsubscribe();
   channel = null;
@@ -469,6 +525,10 @@ export function stop(): void {
   poll = null;
   window.removeEventListener('online', onBackOnline);
   emit({ phase: 'off', conflicts: [] });
+}
+
+function onVisible() {
+  if (document.visibilityState === 'visible') schedulePull();
 }
 
 const onBackOnline = () => { void sync(); };

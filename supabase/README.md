@@ -244,3 +244,11 @@ Supabase's free tier includes 1 GB. Phone photos run 3–5 MB each, so that is
 roughly 200–300 photos across every job. Worth watching under **Reports →
 Storage** — the app does not compress before uploading, so a job documented
 thoroughly can spend a tenth of that on its own.
+
+### Contact addresses
+
+After 0003, run `migrations/0004_contact_address.sql` in the Supabase SQL
+Editor. This adds the missing address column without replacing existing
+contacts. If Sync reports a missing crm_contacts.address column, verify the
+migration in the project used by the deployed app, then retry Sync now.
+Keep the device's local data and pending uploads intact.
