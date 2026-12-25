@@ -7,14 +7,15 @@ import {
   format,
   isSameMonth,
   isToday,
+  isValid,
   startOfMonth,
   startOfWeek,
 } from 'date-fns';
 import { parseDate } from '../lib/dateUtils';
-import type { ScheduleDay } from '../types';
+import type { ScheduleDay, ScheduleEntry } from '../types';
 
 /**
- * The month calendar beside the Schedule list on the wide layout.
+ * The month calendar above the Schedule list on phones and beside it on wide screens.
  *
  * The list answers "what is this shift", the calendar answers "when is it and
  * what else is that week" — a question the list can't answer without a lot of
@@ -128,6 +129,7 @@ export function DragGhost({ drag }: { drag: DragState | null }) {
 
 const WEEKDAYS_FULL = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const WEEKDAYS_WORK = ['M', 'T', 'W', 'T', 'F'];
+const WEEKDAYS_PHONE = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** Saturday and Sunday, which the business doesn't normally work. */
 const isWeekend = (d: Date) => d.getDay() === 0 || d.getDay() === 6;
@@ -161,8 +163,53 @@ export interface ExternalCalShift {
   title: string;
 }
 
+/** Count shifts once per phase, even when several people are on the crew. */
+function PhoneDay({ date, phases, selected, onPickDate }: {
+  date: Date;
+  phases: ScheduleEntry[];
+  selected: boolean;
+  onPickDate: (date: string) => void;
+}) {
+  const iso = format(date, 'yyyy-MM-dd');
+  const today = isToday(date);
+  const base = 'min-h-[44px] flex flex-col justify-center items-center rounded-xl tabular-nums text-sm';
+  const number = <span className={today ? 'font-bold underline underline-offset-2' : ''}>{format(date, 'd')}</span>;
+
+  if (!phases.length) {
+    return (
+      <span aria-current={today ? 'date' : undefined}
+        className={`${base} ${today ? 'bg-ios-gray-100 text-teal-800' : 'text-ios-gray-600'}`}>
+        {number}
+      </span>
+    );
+  }
+
+  const shifts = phases.map(e => `${e.phaseName}, ${e.shift}`).join('. ');
+  return (
+    <button
+      type="button"
+      data-cal-date={iso}
+      aria-label={`${format(date, 'EEEE, MMMM d, yyyy')}. ${shifts}`}
+      aria-controls={`sched-day-${iso}`}
+      aria-pressed={selected}
+      aria-current={today ? 'date' : undefined}
+      onClick={() => onPickDate(iso)}
+      className={`${base} font-bold active:bg-teal-600 active:text-white ${
+        selected ? 'bg-teal-700 text-white' : 'bg-teal-100 text-teal-900'
+      }`}
+    >
+      {number}
+      <span className="text-[10px] leading-3 font-semibold">
+        {phases.length === 1 ? phases[0].shift : `${phases.length} shifts`}
+      </span>
+    </button>
+  );
+}
+
 export function ScheduleCalendar({
   days,
+  compact,
+  fallbackDate,
   activeDate,
   onPickDate,
   dropDate,
@@ -171,6 +218,8 @@ export function ScheduleCalendar({
   externalByDate,
 }: {
   days: ScheduleDay[];
+  compact: boolean;
+  fallbackDate?: string;
   activeDate: string | null;
   onPickDate: (date: string) => void;
   dropDate: string | null;
@@ -179,10 +228,12 @@ export function ScheduleCalendar({
   /** Other projects' shifts by ISO date — only passed when the toggle is on. */
   externalByDate?: Map<string, ExternalCalShift[]> | null;
 }) {
-  // Opens on the month the plan starts in, and follows the plan if it moves
-  // wholesale — but not once the user has paged somewhere themselves.
+  // Before the first shift is scheduled, open on the target move month.
   const anchor = days[0]?.date;
-  const [month, setMonth] = useState(() => (anchor ? startOfMonth(parseDate(anchor)) : startOfMonth(new Date())));
+  const [month, setMonth] = useState(() => {
+    const start = parseDate(anchor || fallbackDate || '');
+    return startOfMonth(isValid(start) ? start : new Date());
+  });
   const seen = useRef(anchor);
   useEffect(() => {
     if (anchor && seen.current === undefined) setMonth(startOfMonth(parseDate(anchor)));
@@ -201,28 +252,29 @@ export function ScheduleCalendar({
    * one would hide the shift on it — and since the filter takes whole rows out
    * of whole weeks the grid stays rectangular either way.
    */
-  const worked = allCells.some((c) => isWeekend(c) && byDate.has(format(c, 'yyyy-MM-dd')));
-  const cells = worked ? allCells : allCells.filter((c) => !isWeekend(c));
-  const headings = worked ? WEEKDAYS_FULL : WEEKDAYS_WORK;
+  const fullWeek = compact || allCells.some((c) => isWeekend(c) && byDate.has(format(c, 'yyyy-MM-dd')));
+  const cells = fullWeek ? allCells : allCells.filter((c) => !isWeekend(c));
+  const headings = compact ? WEEKDAYS_PHONE : fullWeek ? WEEKDAYS_FULL : WEEKDAYS_WORK;
+  const monthButton = 'w-11 h-11 lg:w-8 lg:h-8 flex items-center justify-center rounded-lg text-teal-700 hover:bg-ios-gray-100';
 
   return (
-    <div className="p-3">
-      <div className="flex items-center justify-between mb-2">
+    <section aria-label="Project calendar" className="px-2 pt-1 pb-3 xs:px-3 lg:p-3">
+      <div className="flex items-center justify-between lg:mb-2">
         <button
           type="button"
           onClick={() => setMonth((m) => addMonths(m, -1))}
-          className="w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 hover:bg-ios-gray-100"
+          className={monthButton}
           aria-label="Previous month"
         >
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
             <path fillRule="evenodd" d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z" clipRule="evenodd" />
           </svg>
         </button>
-        <h3 className="text-sm font-bold text-teal-900">{format(month, 'MMMM yyyy')}</h3>
+        <h3 aria-live="polite" className="text-lg lg:text-sm font-bold text-teal-900">{format(month, 'MMMM yyyy')}</h3>
         <button
           type="button"
           onClick={() => setMonth((m) => addMonths(m, 1))}
-          className="w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 hover:bg-ios-gray-100"
+          className={monthButton}
           aria-label="Next month"
         >
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -231,12 +283,12 @@ export function ScheduleCalendar({
         </button>
       </div>
 
-      <div className={`grid ${worked ? 'grid-cols-7' : 'grid-cols-5'} mb-1`}>
+      <div className={`grid ${fullWeek ? 'grid-cols-7' : 'grid-cols-5'} mb-1`}>
         {headings.map((d, i) => (
           <div
             key={i}
             className={`text-center text-[10px] font-semibold uppercase py-1 ${
-              worked && (i === 0 || i === 6) ? 'text-ios-gray-400' : 'text-ios-gray-500'
+              compact ? 'text-ios-gray-600' : fullWeek && (i === 0 || i === 6) ? 'text-ios-gray-400' : 'text-ios-gray-500'
             }`}
           >
             {d}
@@ -244,11 +296,16 @@ export function ScheduleCalendar({
         ))}
       </div>
 
-      <div className={`grid ${worked ? 'grid-cols-7' : 'grid-cols-5'} gap-1`}>
+      <div className={`grid ${fullWeek ? 'grid-cols-7' : 'grid-cols-5'} gap-0.5 xs:gap-1`}>
         {cells.map((cell) => {
           const iso = format(cell, 'yyyy-MM-dd');
           const day = byDate.get(iso);
           const phases = day ? [...new Map(day.entries.map((e) => [e.phaseId, e])).values()] : [];
+          if (compact) {
+            return isSameMonth(cell, month)
+              ? <PhoneDay key={iso} date={cell} phases={phases} selected={activeDate === iso} onPickDate={onPickDate} />
+              : <span key={iso} aria-hidden="true" />;
+          }
           const isDrop = dropDate === iso;
           const weekend = isWeekend(cell);
           /*
@@ -316,11 +373,11 @@ export function ScheduleCalendar({
         })}
       </div>
 
-      <p className="mt-3 text-[11px] leading-snug text-ios-gray-500">
+      {!compact && <p className="mt-3 text-[11px] leading-snug text-ios-gray-500">
         {disabled
           ? 'The schedule is locked. Unlock it to move shifts.'
           : 'Drag a shift from the list onto a day to change its date. Nothing else about the shift changes.'}
-      </p>
-    </div>
+      </p>}
+    </section>
   );
 }

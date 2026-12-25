@@ -28,7 +28,7 @@ export interface ExportFormat {
   run: (audience: Audience, included: Set<string>) => Promise<void> | void;
 }
 
-export function ExportButton({ formats, label = 'Export' }: { formats: ExportFormat[]; label?: string }) {
+export function ExportButton({ formats, label = 'Export' }: { formats: ExportFormat[]; label?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [formatKey, setFormatKey] = useState(formats[0]?.key ?? '');

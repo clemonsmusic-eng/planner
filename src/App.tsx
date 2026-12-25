@@ -31,7 +31,7 @@ function AppContent() {
       case 'projects':  return <ProjectListPage />;
       case 'inputs':    return <InputFormPage />;
       case 'plan':      return <PlanPage />;
-      case 'schedule':  return <SchedulePage />;
+      case 'schedule':  return <SchedulePage key={state.activeProjectId} />;
       case 'checklist': return <ChecklistPage />;
       case 'settings':  return <SettingsPage />;
       case 'calendar':  return <CalendarPage />;

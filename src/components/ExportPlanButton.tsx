@@ -82,6 +82,7 @@ export function ExportScheduleButton({ project, schedule }: { project: Project; 
 
   return (
     <ExportButton
+      label={<span className="sr-only sm:not-sr-only">Export</span>}
       formats={[
         ...documentFormats(
           SCHEDULE_SECTIONS,

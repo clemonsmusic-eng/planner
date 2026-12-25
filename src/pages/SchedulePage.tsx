@@ -268,9 +268,23 @@ export function SchedulePage() {
       return next;
     });
     requestAnimationFrame(() =>
-      document.getElementById(`sched-day-${date}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      document.getElementById(`sched-day-${date}`)?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'start',
+      })
     );
   }
+
+  const schedule = activeProject?.schedule;
+  // Start folded when this project gets a plan. A sync or a draft edit
+  // must not close a day the user opened from the calendar.
+  const hadSchedule = useRef(false);
+  useEffect(() => {
+    if (schedule && !hadSchedule.current) {
+      setCollapsedDays(new Set(schedule.days.map(day => day.date)));
+    }
+    hadSchedule.current = !!schedule;
+  }, [schedule]);
 
   if (!activeProject) {
     return (
@@ -295,14 +309,12 @@ export function SchedulePage() {
     );
   }
 
-  const schedule = activeProject.schedule;
-
   /*
    * Other projects' shifts, by date, for the calendar rail overlay. Archived
    * projects are out — their schedules are history, not bookings. One pill per
    * project per day keeps a busy day readable; the title carries the detail.
    */
-  const externalByDate: Map<string, ExternalCalShift[]> | null = showOtherShifts
+  const externalByDate: Map<string, ExternalCalShift[]> | null = isWide && showOtherShifts
     ? (() => {
         const map = new Map<string, ExternalCalShift[]>();
         for (const p of state.projects) {
@@ -322,27 +334,6 @@ export function SchedulePage() {
 
   const budgetHours = totalBudgetedHours(activeProject.inputs.phaseBudgets);
   const budgetPct = budgetHours > 0 ? Math.round(((schedule?.totalScheduledHours ?? 0) / budgetHours) * 100) : 0;
-
-  /*
-   * A plan opens folded.
-   *
-   * Sixteen days of shifts with every crew member listed is several screens
-   * before you reach the second week, and the question the page is usually
-   * asked is "what days is this job on" rather than "who is on the fourth
-   * one". The date lines carry the shift, its window and its crew count
-   * already, so the folded list is a plan you can take in at once and open
-   * where you need to.
-   *
-   * Applied once per project rather than on every render, so opening a day and
-   * then editing it does not fold it up again underneath you.
-   */
-  const folded = useRef<string | null>(null);
-  useEffect(() => {
-    const id = activeProject?.id;
-    if (!id || !schedule || folded.current === id) return;
-    folded.current = id;
-    setCollapsedDays(new Set(schedule.days.map((d) => d.date)));
-  }, [activeProject?.id, schedule]);
 
   const allFolded = (schedule?.days.length ?? 0) > 0
     && collapsedDays.size >= (schedule?.days.length ?? 0);
@@ -427,10 +418,10 @@ export function SchedulePage() {
           open behind the list they sit over.
         */}
         <div
-          className="sticky top-0 z-20 bg-white border-b border-ios-gray-200 px-4"
+          className="sticky top-0 z-20 bg-white border-b border-ios-gray-200 px-2 xs:px-4"
           style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)', paddingBottom: '12px' }}
         >
-          <div className="flex items-center gap-2 mb-2">
+          <div className="flex items-center gap-1 xs:gap-2 mb-2">
             {/* Project picker */}
             <div className="flex-1 min-w-0 relative">
               <button
@@ -530,15 +521,15 @@ export function SchedulePage() {
             other adds to it, and between them they were costing two lines of
             a header that has to leave the list some screen.
           */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap sm:gap-2">
             <button
               onClick={() => setShowFilterSheet(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-ios-gray-100 rounded-full text-sm font-medium text-teal-700 min-h-[36px] flex-shrink-0"
+              className="flex items-center gap-1 px-2 sm:px-3 py-1.5 bg-ios-gray-100 rounded-full text-xs sm:text-sm font-medium text-teal-700 min-h-[36px] max-w-full"
             >
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
                 <path fillRule="evenodd" d="M2.628 1.601C5.028 1.206 7.49 1 10 1s4.973.206 7.372.601a.75.75 0 01.628.74v2.288a2.25 2.25 0 01-.659 1.59l-4.682 4.683a2.25 2.25 0 00-.659 1.59v3.037c0 .684-.31 1.33-.844 1.757l-1.937 1.55A.75.75 0 018 18.25v-5.757a2.25 2.25 0 00-.659-1.591L2.659 6.22A2.25 2.25 0 012 4.629V2.34a.75.75 0 01.628-.74z" clipRule="evenodd" />
               </svg>
-              {filterLabel}
+              <span className="truncate">{filterLabel}</span>
             </button>
             {filter !== 'all' && (
               <button
@@ -556,7 +547,7 @@ export function SchedulePage() {
             {schedule && schedule.days.length > 0 && (
               <button
                 onClick={toggleAllDays}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold text-teal-700 bg-ios-gray-100 min-h-[36px] flex-shrink-0"
+                className="flex items-center gap-1 px-2 py-1.5 rounded-full text-xs font-semibold text-teal-700 bg-ios-gray-100 min-h-[36px] flex-shrink-0"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"
                   className={`w-3.5 h-3.5 transition-transform ${allFolded ? '' : 'rotate-180'}`}>
@@ -565,11 +556,11 @@ export function SchedulePage() {
                 {allFolded ? 'Expand all' : 'Collapse all'}
               </button>
             )}
-            <div className="ml-auto flex items-center gap-2 flex-shrink-0">
+            <div className="ml-auto flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
               {conflictCount > 0 && filter !== 'conflicts' && (
                 <button
                   onClick={() => setFilter('conflicts')}
-                  className="flex items-center gap-1 px-2.5 py-1.5 bg-red-50 text-red-600 rounded-full text-xs font-semibold"
+                  className="flex items-center gap-1 px-2 py-1.5 bg-red-50 text-red-600 rounded-full text-xs font-semibold"
                 >
                   <span className="w-2 h-2 bg-red-500 rounded-full" />
                   {conflictCount} issues
@@ -579,41 +570,27 @@ export function SchedulePage() {
               {!readOnly && (
                 <button
                   onClick={addShift.openSheet}
-                  disabled={!schedule}
-                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-teal-600 text-teal-600 text-sm font-semibold min-h-[36px] active:bg-teal-50 lg:hover:bg-teal-50 disabled:opacity-40"
+                  disabled={!schedule || scheduleLocked}
+                  className="flex items-center justify-center gap-1 min-w-[36px] px-2 sm:px-3 py-1.5 rounded-xl border border-teal-600 text-teal-600 text-xs sm:text-sm font-semibold min-h-[36px] active:bg-teal-50 lg:hover:bg-teal-50 disabled:opacity-40"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
                     <path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z" />
                   </svg>
-                  Add Shift
+                  <span className="sr-only xs:not-sr-only">Add Shift</span>
                 </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* Content */}
-        {/*
-          A disabled fieldset turns off every control it contains, which is what
-          the schedule lock has to mean. It is the scroll container itself
-          because Chromium stops propagating disabled through display:contents.
-        */}
-        <fieldset
-          disabled={scheduleLocked}
-          className={`flex-1 min-w-0 flex flex-col lg:flex-row overflow-hidden ${scheduleLocked ? 'opacity-60' : ''}`}
-        >
-          {/* Calendar rail — wide layout only; the phone keeps the plain list. */}
-          {schedule && (
+        {/* One scrolling column on phones, independent calendar and list on wide screens. */}
+        <div className="flex-1 min-h-0 min-w-0 overflow-y-auto lg:flex lg:overflow-hidden">
+          {(!isWide || schedule) && (
             <div
-              className="hidden lg:block flex-shrink-0 overflow-y-auto border-r border-ios-gray-200 bg-ios-gray-50"
-              style={{ width: railWidth }}
+              className="bg-white border-b border-ios-gray-200 lg:border-b-0 lg:border-r lg:bg-ios-gray-50 lg:flex-shrink-0 lg:overflow-y-auto"
+              style={isWide ? { width: railWidth } : undefined}
             >
-              {/*
-                See the week the way the whole business sees it. Not an <input>:
-                the lock's disabled fieldset would switch it off too, and looking
-                at other projects' bookings is reading, not editing.
-              */}
-              <div
+              {isWide && <div
                 role="switch"
                 aria-checked={showOtherShifts}
                 tabIndex={0}
@@ -633,9 +610,12 @@ export function SchedulePage() {
                   )}
                 </span>
                 <span className="text-xs font-semibold text-teal-700">Show other projects’ shifts</span>
-              </div>
+              </div>}
               <ScheduleCalendar
-                days={schedule.days}
+                key={isWide ? 'rail' : filter}
+                compact={!isWide}
+                days={isWide && schedule ? schedule.days : filteredDays}
+                fallbackDate={schedule?.days[0]?.date || activeProject.inputs.targetMoveDate}
                 activeDate={focusDate}
                 onPickDate={revealDay}
                 dropDate={drag?.over ?? null}
@@ -664,16 +644,17 @@ export function SchedulePage() {
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto min-w-0">
+          <div className="min-w-0 lg:flex-1 lg:overflow-y-auto">
           {!schedule ? (
-            <div className="flex flex-col items-center justify-center py-16 gap-3 px-6 text-center">
+            <div className="flex flex-col items-center justify-center py-6 lg:py-16 gap-3 px-6 text-center">
               <p className="text-ios-gray-600 text-sm">No schedule generated yet.</p>
               <button
+                disabled={scheduleLocked}
                 onClick={() => {
                 dispatch({ type: 'SET_SCHEDULE_DRAFT', project: null });
                 generateAndSaveSchedule(activeProject.id);
               }}
-                className="bg-teal-600 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px]"
+                className="bg-teal-600 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px] disabled:opacity-50"
               >
                 Generate Schedule
               </button>
@@ -683,7 +664,9 @@ export function SchedulePage() {
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-10 h-10 text-ios-gray-300">
                 <path fillRule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12zm13.36-1.814a.75.75 0 10-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 00-1.06 1.06l2.25 2.25a.75.75 0 001.14-.094l3.75-5.25z" clipRule="evenodd" />
               </svg>
-              <p className="text-ios-gray-600 text-sm">No issues found!</p>
+              <p className="text-ios-gray-600 text-sm">
+                {filter === 'conflicts' ? 'No issues found!' : filter === 'all' ? 'No shifts scheduled yet.' : 'No shifts match this filter.'}
+              </p>
             </div>
           ) : (
             <div className="pb-6">
@@ -691,6 +674,7 @@ export function SchedulePage() {
                 <DaySection
                   key={day.date}
                   day={day}
+                  locked={scheduleLocked}
                   collapsed={collapsedDays.has(day.date)}
                   onToggle={() => toggleDay(day.date)}
                   hasOverride={activeProject.inputs.dateOverrides.some((o) => o.date === day.date)}
@@ -721,7 +705,7 @@ export function SchedulePage() {
             </div>
           )}
           </div>
-        </fieldset>
+        </div>
       </div>
 
       <DragGhost drag={drag} />
@@ -818,6 +802,7 @@ export function SchedulePage() {
 
 function DaySection({
   day,
+  locked,
   collapsed,
   onToggle,
   hasOverride,
@@ -838,6 +823,7 @@ function DaySection({
   onSetHours,
 }: {
   day: ScheduleDay;
+  locked: boolean;
   collapsed: boolean;
   onToggle: () => void;
   hasOverride: boolean;
@@ -884,16 +870,21 @@ function DaySection({
         className="sticky top-0 z-10 w-full flex items-center px-4 py-2.5 bg-ios-gray-100 border-b border-ios-gray-200"
         {...dragHandle({ date: day.date, label: day.label })}
       >
-        <button onClick={onToggle} className="flex items-center justify-between flex-1 min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <button onClick={onToggle} aria-expanded={!collapsed} className="flex items-center justify-between flex-1 min-w-0 text-left">
+          <div className="flex flex-wrap gap-x-2 gap-y-0.5 items-center min-w-0 lg:flex-nowrap">
             <h3 className="text-sm font-bold text-teal-800 flex-shrink-0">{day.label}</h3>
             {windows.length > 0 && (
-              <span className="text-xs font-semibold text-teal-700 whitespace-nowrap flex-shrink-0">
-                {windows.join(', ')}
+              <span className="order-last w-full text-[11px] font-medium text-teal-700 lg:order-none lg:w-auto lg:text-xs lg:font-semibold lg:whitespace-nowrap lg:flex-shrink-0">
+                {windows.map((range, i) => (
+                  <span className="inline-block whitespace-nowrap" key={range}>
+                    {range}{i < windows.length - 1 ? ',\u00a0' : ''}
+                  </span>
+                ))}
+                <span className="sm:hidden text-ios-gray-600 whitespace-nowrap"> · {day.entries.length} {day.entries.length === 1 ? 'role' : 'roles'}</span>
               </span>
             )}
             {visitTypes.length > 0 && (
-              <span className="text-xs text-ios-gray-500 truncate">· {visitTypes.join(' · ')}</span>
+              <span className="flex-1 min-w-0 lg:flex-initial text-xs text-ios-gray-600 truncate">· {visitTypes.join(' · ')}</span>
             )}
             {hasConflict && (
               <span className="w-2 h-2 bg-red-500 rounded-full flex-shrink-0" />
@@ -905,7 +896,7 @@ function DaySection({
             )}
           </div>
           <div className="flex items-center gap-2 ml-2 flex-shrink-0">
-            <span className="text-xs text-ios-gray-600">{day.entries.length} roles</span>
+            <span className="hidden sm:inline text-xs text-ios-gray-600">{day.entries.length} roles</span>
             <svg
               xmlns="http://www.w3.org/2000/svg"
               viewBox="0 0 20 20"
@@ -923,7 +914,8 @@ function DaySection({
         */}
         <button
           onClick={onEditDay}
-          className="ml-2 w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 active:bg-ios-gray-200 lg:hover:bg-ios-gray-200 flex-shrink-0"
+          disabled={locked}
+          className="disabled:opacity-40 ml-2 w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 active:bg-ios-gray-200 lg:hover:bg-ios-gray-200 flex-shrink-0"
           aria-label={`Edit ${day.label}`}
         >
           <PencilIcon />
@@ -934,7 +926,8 @@ function DaySection({
         */}
         <button
           onClick={onCopyDay}
-          className="ml-1 w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 active:bg-ios-gray-200 lg:hover:bg-ios-gray-200 flex-shrink-0"
+          disabled={locked}
+          className="disabled:opacity-40 ml-1 w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 active:bg-ios-gray-200 lg:hover:bg-ios-gray-200 flex-shrink-0"
           aria-label={`Copy ${day.label} to another date`}
         >
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -944,7 +937,8 @@ function DaySection({
         </button>
         <button
           onClick={onRemoveDay}
-          className="ml-1 w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 active:bg-red-100 active:text-red-600 lg:hover:text-red-600 flex-shrink-0"
+          disabled={locked}
+          className="disabled:opacity-40 ml-1 w-8 h-8 flex items-center justify-center rounded-lg text-ios-gray-500 active:bg-red-100 active:text-red-600 lg:hover:text-red-600 flex-shrink-0"
           aria-label={`Remove ${day.label}`}
         >
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -954,7 +948,7 @@ function DaySection({
       </div>
 
       {!collapsed && (
-        <div className="px-4 py-2 space-y-2">
+        <fieldset disabled={locked} className="min-w-0 px-4 py-2 space-y-2">
           {groupEntriesByPhase(day.entries).map(({ phaseName, entries: phaseEntries }) => (
             <Card key={phaseName} className="overflow-hidden">
               {/* The phase bar doubles as the grab handle for this one shift. */}
@@ -1050,7 +1044,7 @@ function DaySection({
               />
             </Card>
           ))}
-        </div>
+        </fieldset>
       )}
     </div>
   );
