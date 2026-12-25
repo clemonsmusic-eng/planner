@@ -8,6 +8,7 @@ import {
   NAV_DESTINATIONS,
   PROJECT_TABS,
   DOC_DESTINATIONS,
+  DOC_TABS,
   type Destination,
 } from './navDestinations';
 import type { TabName } from '../types';
@@ -20,12 +21,7 @@ const SECTIONS_KEY = 'st-planner-sidebar-sections';
 /**
  * Desktop navigation.
  *
- * On a phone the destinations are rationed — a bottom bar with a drawer that
- * slides out of the project folder, and menus that pop up out of it — because
- * there are only ever five slots. A desktop window has room to show the lot at
- * once, so the sidebar lays every destination out flat: no drawer, no popovers,
- * and the current page is always visible in context.
- *
+ * The selected project's tabs include a nested Files menu.
  * Hidden below lg, where Navigation and HamburgerMenu take over.
  */
 export function Sidebar() {
@@ -71,6 +67,7 @@ export function Sidebar() {
     : '';
 
   const activeProjects = state.projects.filter((p) => (p.inputs.status ?? 'active') === 'active');
+  const fileLinks = DOC_DESTINATIONS.filter((d) => canOpenTab(level, d.tab));
 
   function go(tab: TabName) {
     // The Add Shift popover belongs to the phone bar; leaving Schedule on
@@ -117,7 +114,7 @@ export function Sidebar() {
           ))}
         </nav>
 
-        {/* Open project — its working tabs and its documents, all visible */}
+        {/* Closing the project hides Files but preserves its own open state. */}
         {activeProject && (
           <>
             <SectionHeading
@@ -131,25 +128,39 @@ export function Sidebar() {
                 {PROJECT_TABS.filter((d) => canOpenTab(level, d.tab)).map((d) => (
                   <SidebarLink key={d.tab} dest={d} current={state.activeTab === d.tab} onClick={() => go(d.tab)} />
                 ))}
-              </nav>
-            )}
-
-            {DOC_DESTINATIONS.some((d) => canOpenTab(level, d.tab)) && (
-              <>
-                <SectionHeading
-                  label="Files"
-                  open={openSections.files}
-                  onToggle={() => toggleSection('files')}
-                  className="mt-4"
-                />
-                {openSections.files && (
-                  <nav className="px-2 space-y-0.5" aria-label="Project files">
-                    {DOC_DESTINATIONS.filter((d) => canOpenTab(level, d.tab)).map((d) => (
-                      <SidebarLink key={d.tab} dest={d} current={state.activeTab === d.tab} onClick={() => go(d.tab)} />
-                    ))}
-                  </nav>
+                {fileLinks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('files')}
+                      aria-expanded={openSections.files}
+                      aria-controls="sidebar-project-files"
+                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left transition-colors ${
+                        !openSections.files && DOC_TABS.has(state.activeTab)
+                          ? 'bg-teal-50 text-teal-700'
+                          : 'text-teal-900 hover:bg-ios-gray-100'
+                      }`}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5 text-ios-gray-500">
+                        <path d="M2 5a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1H2V5zm0 4.5h16V15a2 2 0 01-2 2H4a2 2 0 01-2-2V9.5z" />
+                      </svg>
+                      <span className="flex-1 text-sm font-semibold">Files</span>
+                      <DisclosureChevron open={openSections.files} />
+                    </button>
+                    <div
+                      id="sidebar-project-files"
+                      role="group"
+                      aria-label="Project files"
+                      hidden={!openSections.files}
+                      className="ml-[21px] border-l border-ios-gray-200 pl-2 space-y-0.5"
+                    >
+                      {fileLinks.map((d) => (
+                        <SidebarLink key={d.tab} dest={d} current={state.activeTab === d.tab} onClick={() => go(d.tab)} />
+                      ))}
+                    </div>
+                  </>
                 )}
-              </>
+              </nav>
             )}
           </>
         )}
@@ -165,10 +176,7 @@ export function Sidebar() {
               <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wider flex-1 min-w-0 truncate">
                 Active · {activeProjects.length}
               </span>
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"
-                className={`w-4 h-4 text-ios-gray-400 flex-shrink-0 transition-transform ${switcherOpen ? 'rotate-180' : ''}`}>
-                <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-              </svg>
+              <DisclosureChevron open={switcherOpen} />
             </button>
             {switcherOpen && (
               <div className="px-2 space-y-0.5">
@@ -248,15 +256,21 @@ function SectionHeading({
       <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wider flex-1 min-w-0 truncate">
         {label}
       </span>
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 20 20"
-        fill="currentColor"
-        className={`w-4 h-4 text-ios-gray-400 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-      >
-        <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-      </svg>
+      <DisclosureChevron open={open} />
     </button>
+  );
+}
+
+function DisclosureChevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      className={`w-4 h-4 text-ios-gray-400 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+    >
+      <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+    </svg>
   );
 }
 
