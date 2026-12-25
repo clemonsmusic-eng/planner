@@ -48,8 +48,8 @@ function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequ
       new Promise<T>((resolve, reject) => {
         const t = db.transaction(STORE, mode);
         const req = run(t.objectStore(STORE));
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        t.oncomplete = () => resolve(req.result);
+        t.onabort = () => reject(t.error ?? req.error);
       })
   );
 }
@@ -86,13 +86,26 @@ const pathFor = (projectId: string, id: string) => `${projectId}/${id}`;
 
 // ─── Local ───────────────────────────────────────────────────────────────────
 
+type StoredFile = Blob | { bytes: ArrayBuffer; type: string };
+
 export async function putFileLocal(id: string, blob: Blob): Promise<void> {
-  await tx('readwrite', (s) => s.put(blob, id));
+  try {
+    await tx('readwrite', (s) => s.put(blob, id));
+  } catch (error) {
+    // Some WebKit profiles allow IndexedDB but cannot write Blob objects.
+    // Only copy the bytes in memory on that path. Propagate real quota errors.
+    if (!(error instanceof DOMException) || !(error.name === 'DataCloneError' ||
+      (error.name === 'UnknownError' && /blob|file/i.test(error.message)))) throw error;
+    const copy: StoredFile = { bytes: await blob.arrayBuffer(), type: blob.type };
+    await tx('readwrite', (s) => s.put(copy, id));
+  }
 }
 
 async function getFileLocal(id: string): Promise<Blob | null> {
   try {
-    return (await tx<Blob | undefined>('readonly', (s) => s.get(id))) ?? null;
+    const file = await tx<StoredFile | undefined>('readonly', (s) => s.get(id));
+    if (!file) return null;
+    return file instanceof Blob ? file : new Blob([file.bytes], { type: file.type });
   } catch {
     return null;
   }

@@ -3,7 +3,7 @@ import { FileList } from '../components/FileList';
 import { ProjectDocHeader, NoProjectState } from '../components/ProjectDocHeader';
 import { normalizeDocuments } from '../lib/documents';
 
-/** Floor plan PDFs for the destination — the Sweet Home 3D output. */
+/** Destination plans, including native Sweet Home 3D projects. */
 export function FloorPlansPage() {
   const { activeProject, updateDocuments } = useApp();
 
@@ -22,10 +22,11 @@ export function FloorPlansPage() {
       />
       <div className="flex-1 overflow-y-auto px-4 py-4">
         <FileList
+          key={activeProject.id}
           files={files}
           projectId={activeProject.id}
-          accept="application/pdf,image/*"
-          emptyLabel="No floor plans yet. Add the PDF or image once it's exported."
+          accept="application/pdf,image/*,.sh3d,.sh3x"
+          emptyLabel="No floor plans yet."
           addLabel="+ Add Floor Plan"
           onAdd={(added) =>
             updateDocuments(activeProject.id, (d) => ({ ...d, floorPlans: [...d.floorPlans, ...added] }))
@@ -37,6 +38,9 @@ export function FloorPlansPage() {
             }))
           }
         />
+        <p className="text-center text-xs text-ios-gray-600 mt-3">
+          Add a PDF, an image or a Sweet Home 3D file (.sh3d or .sh3x). Select a file to preview it.
+        </p>
       </div>
     </div>
   );

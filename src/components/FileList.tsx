@@ -1,9 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Card } from './Card';
 import { ConfirmSheet } from './ConfirmSheet';
-import { deleteFile, getFileUrl, putFile } from '../lib/fileStore';
+import { deleteFile, getFile, getFileUrl, putFile } from '../lib/fileStore';
 import { formatFileSize } from '../lib/documents';
 import type { ProjectFile } from '../types';
+
+const loadViewer = () => import('./SweetHomePreview').catch(() => ({
+  default: () => (
+    <p role="alert" className="text-center text-sm text-white px-4">
+      The floor plan viewer couldn't load. Reopen the planner while online to try again.
+    </p>
+  ),
+}));
+const SweetHomePreview = lazy(loadViewer);
+const isSweetHome = (file: ProjectFile) => /\.sh3[dx]$/i.test(file.name);
 
 /**
  * Upload / list / preview / delete for one folder of attachments.
@@ -39,7 +49,33 @@ export function FileList({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ProjectFile | null>(null);
-  const [preview, setPreview] = useState<{ file: ProjectFile; url: string } | null>(null);
+  const [preview, setPreview] = useState<ProjectFile | null>(null);
+  const [content, setContent] = useState<{ blob: Blob; url: string } | null>(null);
+
+  // Load the viewer on entry to Floor Plans, before the device loses signal.
+  useEffect(() => {
+    if (accept.includes('.sh3d')) void loadViewer();
+  }, [accept]);
+
+  useEffect(() => {
+    if (!preview) return;
+    let live = true;
+    let url: string | undefined;
+    getFile(preview.id, projectId).then(blob => {
+      if (!live) return;
+      if (!blob) throw new Error();
+      url = URL.createObjectURL(blob);
+      setContent({ blob, url });
+    }).catch(() => {
+      if (!live) return;
+      setError('That file could not be fetched. It may still be on the device it was added to, or you may be offline.');
+      setPreview(null);
+    });
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [preview, projectId]);
 
   const isImages = accept.startsWith('image');
 
@@ -72,14 +108,13 @@ export function FileList({
     }
   }
 
-  async function openPreview(file: ProjectFile) {
-    const url = await getFileUrl(file.id, projectId);
-    if (url) setPreview({ file, url });
-    else setError("That file could not be fetched. It may still be on the device it was added to, or you may be offline.");
+  function openPreview(file: ProjectFile) {
+    setError(null);
+    setPreview(file);
   }
 
   function closePreview() {
-    if (preview) URL.revokeObjectURL(preview.url);
+    setContent(null);
     setPreview(null);
   }
 
@@ -105,14 +140,14 @@ export function FileList({
         ) : (
           files.map((file) => (
             <Card key={file.id} className="flex items-center gap-3 px-3 py-3">
-              <span className="w-9 h-9 rounded-lg bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0">
+              <span className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${isSweetHome(file) ? 'bg-teal-50 text-teal-700' : 'bg-red-50 text-red-600'}`}>
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
                   <path fillRule="evenodd" d="M4.5 2A1.5 1.5 0 003 3.5v13A1.5 1.5 0 004.5 18h11a1.5 1.5 0 001.5-1.5V7.621a1.5 1.5 0 00-.44-1.06l-3.622-3.622A1.5 1.5 0 0011.88 2H4.5zm3 8.75a.75.75 0 01.75-.75h3.5a.75.75 0 010 1.5h-3.5a.75.75 0 01-.75-.75zm.75 2.25a.75.75 0 000 1.5h3.5a.75.75 0 000-1.5h-3.5z" clipRule="evenodd" />
                 </svg>
               </span>
               <button onClick={() => openPreview(file)} className="flex-1 min-w-0 text-left">
                 <p className="text-sm font-medium text-teal-900 truncate">{file.name}</p>
-                <p className="text-xs text-ios-gray-500">{formatFileSize(file.size)}</p>
+                <p className="text-xs text-ios-gray-500">{isSweetHome(file) && 'Sweet Home 3D · '}{formatFileSize(file.size)}</p>
               </button>
               <button
                 onClick={() => setConfirmDelete(file)}
@@ -152,13 +187,16 @@ export function FileList({
             className="flex items-center gap-2 px-4 flex-shrink-0"
             style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)', paddingBottom: '12px' }}
           >
-            <p className="flex-1 min-w-0 text-sm text-white truncate">{preview.file.name}</p>
+            <p className="flex-1 min-w-0 text-sm text-white truncate">{preview.name}</p>
+            {content && isSweetHome(preview) && (
+              <a href={content.url} download={preview.name} className="px-2 py-2 rounded-lg bg-white/15 text-xs font-semibold text-white">Download original</a>
+            )}
             {/* The grid tiles are the whole tap target, so deleting a photo
                 happens here rather than on the tile itself. */}
             <button
-              onClick={() => setConfirmDelete(preview.file)}
+              onClick={() => setConfirmDelete(preview)}
               className="w-9 h-9 flex items-center justify-center text-white active:opacity-60 flex-shrink-0"
-              aria-label={`Delete ${preview.file.name}`}
+              aria-label={`Delete ${preview.name}`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
                 <path fillRule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4z" clipRule="evenodd" />
@@ -169,17 +207,23 @@ export function FileList({
             </button>
           </div>
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-2 gap-3">
-            {preview.file.type.startsWith('image/') ? (
-              <img src={preview.url} alt={preview.file.name} className="max-w-full max-h-full object-contain" />
+            {!content ? (
+              <p role="status" className="text-sm text-white">Opening file…</p>
+            ) : isSweetHome(preview) ? (
+              <Suspense fallback={<p role="status" className="text-sm text-white">Loading viewer…</p>}>
+                <SweetHomePreview blob={content.blob} />
+              </Suspense>
+            ) : preview.type.startsWith('image/') ? (
+              <img src={content.url} alt={preview.name} className="max-w-full max-h-full object-contain" />
             ) : (
               <>
-                <iframe title={preview.file.name} src={preview.url} className="w-full flex-1 min-h-0 bg-white rounded-lg" />
+                <iframe title={preview.name} src={content.url} className="w-full flex-1 min-h-0 bg-white rounded-lg" />
                 {/*
                   iOS Safari renders a blank frame for a PDF in an iframe, so
                   there's always a way out to the system viewer.
                 */}
                 <a
-                  href={preview.url}
+                  href={content.url}
                   target="_blank"
                   rel="noreferrer"
                   className="flex-shrink-0 px-4 py-2.5 rounded-xl bg-white/15 text-white text-sm font-semibold active:opacity-70 lg:hover:opacity-80"
@@ -202,7 +246,7 @@ export function FileList({
           onConfirm={() => {
             deleteFile(confirmDelete.id, projectId);
             onRemove(confirmDelete.id);
-            if (preview?.file.id === confirmDelete.id) closePreview();
+            if (preview?.id === confirmDelete.id) closePreview();
             setConfirmDelete(null);
           }}
           onClose={() => setConfirmDelete(null)}

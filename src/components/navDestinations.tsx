@@ -63,7 +63,7 @@ export const DOC_DESTINATIONS: Destination[] = [
   {
     tab: 'floorplans',
     label: 'Floor Plans',
-    hint: 'Destination layout PDFs',
+    hint: 'Sweet Home 3D, PDFs and images',
     icon: (
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
         <path fillRule="evenodd" d="M2.5 3.75A1.25 1.25 0 013.75 2.5h12.5a1.25 1.25 0 011.25 1.25v12.5a1.25 1.25 0 01-1.25 1.25H3.75a1.25 1.25 0 01-1.25-1.25V3.75zM4 4v5h4V4H4zm5.5 0v5H16V4H9.5zM4 10.5V16h6.5v-5.5H4zm8 0V16h4v-5.5h-4z" clipRule="evenodd" />
