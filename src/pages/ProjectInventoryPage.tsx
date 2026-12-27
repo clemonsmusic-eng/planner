@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApp } from '../store/AppContext';
 import { Card } from '../components/Card';
 import { ConfirmSheet } from '../components/ConfirmSheet';
 import { ProjectDocHeader, NoProjectState } from '../components/ProjectDocHeader';
 import { counts, FinalSourceSheet, SelectItemsSheet, Sheet, usePlanInventory } from '../components/InventorySheets';
+import { InventoryImportSheet } from '../components/InventoryImportSheet';
 import { normalizeDocuments } from '../lib/documents';
 import { copyInitial, isInventoryPlan, isNativePlan, removeFinalRows, restoreFinalRows } from '../lib/finalInventory';
 import { useIsWideLayout } from '../lib/useMediaQuery';
@@ -29,6 +30,13 @@ export function ProjectInventoryPage() {
   const [expanded, setExpanded] = useState<string>();
   const [wishlistOnly, setWishlistOnly] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const [options, setOptions] = useState<string>();
   const [deleting, setDeleting] = useState<Set<string>>();
   const docs = normalizeDocuments(activeProject?.documents);
@@ -79,9 +87,20 @@ export function ProjectInventoryPage() {
     openSheet(value.items[0]?.category ?? 'furniture');
   }
 
+  function importRows(rows: InventoryItem[], replace: boolean) {
+    if (!rows.length) return;
+    if (replace && isFinal) saveFinal({ items: rows });
+    else change(current => replace ? rows : [...current, ...rows]);
+    setImportOpen(false);
+    setWishlistOnly(false);
+    openSheet(rows[0].category ?? 'furniture');
+    setNotice('Imported ' + counts(rows.length) + ' into ' + version + ' Inventory.');
+  }
+
   function switchVersion(next: InventoryVersion) {
     if (version === next) return;
     setVersion(next);
+    setNotice('');
     setWishlistOnly(false);
     const target = next === 'Initial' ? docs.furniture : final?.items;
     openSheet(target?.some(r => !r.category || r.category === 'furniture') ? 'furniture' : target?.[0]?.category ?? 'furniture');
@@ -214,21 +233,24 @@ export function ProjectInventoryPage() {
         </nav>
       </div>
       <div className="px-2 sm:px-4 py-2 bg-white flex items-center gap-1.5 sm:gap-2 border-b border-ios-gray-200 text-xs sm:text-sm font-semibold">
-        <button type="button" onClick={() => setWishlistOnly(v => !v)} aria-pressed={wishlistOnly}
-          className={'p-2 sm:px-3 min-h-10 rounded-lg flex items-center gap-1.5 ' +
+        <button type="button" onClick={() => setWishlistOnly(v => !v)} aria-pressed={wishlistOnly} aria-label="Wishlist"
+          className={'p-2 sm:px-3 min-h-10 min-w-10 rounded-lg flex items-center justify-center gap-1.5 ' +
             (wishlistOnly ? 'bg-teal-600 text-white' : 'bg-ios-gray-100 text-ios-gray-600 hover:bg-ios-gray-200')}>
-          <HeartIcon filled={wishlistOnly} className="w-4 h-4" /> Wishlist
+          <HeartIcon filled={wishlistOnly} className="w-4 h-4" /><span className="hidden min-[390px]:inline">Wishlist</span>
         </button>
         <button type="button" aria-label="Remove items" title="Remove items" onClick={() => setSelection('remove')}
           disabled={!items.length || (wishlistOnly && !wishlistCount)}
           className="ml-auto min-h-10 min-w-10 sm:px-3 flex gap-1.5 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-40">
           <TrashIcon /><span className="hidden sm:inline">Remove items</span>
         </button>
+        <button type="button" onClick={() => { setNotice(''); setImportOpen(true); }} disabled={auto.loading}
+          className="min-h-10 px-2 sm:px-3 rounded-lg bg-ios-gray-100 text-teal-800 hover:bg-ios-gray-200 disabled:opacity-40">Import</button>
         <button type="button" onClick={() => setExportOpen(true)} disabled={(wishlistOnly && !wishlistCount) || (isFinal && !items.length)}
-          className="min-h-10 px-2.5 sm:px-3 rounded-lg bg-ios-gray-100 text-teal-800 hover:bg-ios-gray-200 disabled:opacity-40">Export</button>
+          className="min-h-10 px-2 sm:px-3 rounded-lg bg-ios-gray-100 text-teal-800 hover:bg-ios-gray-200 disabled:opacity-40">Export</button>
         <button type="button" onClick={addRow} disabled={auto.loading}
-          className="min-h-10 px-2.5 sm:px-3 rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40">+ Add Item</button>
+          className="min-h-10 px-2 sm:px-3 rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40">+ Add Item</button>
       </div>
+      {notice && <div role="status" className="px-4 py-2 text-sm bg-teal-50 text-teal-900">{notice}</div>}
       <datalist id="inventory-locations">{locations.map(loc => <option key={loc} value={loc} />)}</datalist>
       <div key={version + category} className="flex-1 min-h-0 overflow-auto p-3 lg:px-4 lg:pt-0">
         {auto.loading ? <p role="status" className="p-8 text-center text-teal-800">Reading floor plan…</p>
@@ -340,6 +362,8 @@ export function ProjectInventoryPage() {
           (isFinal ? 'You can restore removed items. Initial Inventory and the floor plan stay unchanged.'
             : 'This permanently removes the selection from Initial only. Final Inventory and the floor plan stay unchanged.')}
         confirmLabel="Remove" onClose={() => setDeleting(undefined)} onConfirm={confirmRemove} />}
+      {importOpen && <InventoryImportSheet version={version} category={category} existing={items} hasFinal={isFinal && !!final}
+        close={() => setImportOpen(false)} apply={importRows} />}
       {exportOpen && <ExportSheet project={activeProject} version={version} sheets={sheets} current={sheet}
         wishlistOnly={wishlistOnly} close={() => setExportOpen(false)} />}
     </div>

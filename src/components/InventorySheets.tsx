@@ -8,11 +8,12 @@ import type { FinalInventory, InventoryItem, Project, ProjectFile } from '../typ
 
 export const counts = (n: number) => n + (n === 1 ? ' item' : ' items');
 
-export function Sheet({ title, children, close }: { title: string; children: React.ReactNode; close: () => void }) {
+export function Sheet({ title, children, close, wide }: { title: string; children: React.ReactNode; close: () => void; wide?: boolean }) {
   return <div className="fixed inset-0 z-[60] flex flex-col bg-black/40" onClick={close}>
     <div role="dialog" aria-label={title} aria-modal="true" onClick={e => e.stopPropagation()}
       onKeyDown={e => { if (e.key === 'Escape') close(); }}
-      className="relative mt-auto sm:m-auto sm:max-w-md sm:w-full bg-white rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(env(safe-area-inset-bottom)+20px)] max-h-[95dvh] overflow-y-auto space-y-2 text-sm text-teal-900">
+      className={'relative mt-auto sm:m-auto sm:w-full bg-white rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(env(safe-area-inset-bottom)+20px)] max-h-[95dvh] overflow-y-auto space-y-2 text-sm text-teal-900 ' +
+        (wide ? 'sm:max-w-2xl' : 'sm:max-w-md')}>
       <h2 className="text-lg font-bold mb-3 break-words">{title}</h2>
       {children}
       <button type="button" autoFocus onClick={close} className="w-full min-h-[44px] font-semibold text-ios-gray-600">Cancel</button>
