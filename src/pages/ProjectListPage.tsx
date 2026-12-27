@@ -131,7 +131,7 @@ export function ProjectListPage() {
       {/* Content */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {projects.length === 0
-          ? <EmptyState onCreate={handleCreateProject} />
+          ? <EmptyState title={FILTER_LABELS[filter]} onCreate={handleCreateProject} />
           : <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3">{projects.map(renderCard)}</div>}
       </div>
 
@@ -244,7 +244,7 @@ function ProjectCard({
   );
 }
 
-function EmptyState({ onCreate }: { onCreate: () => void }) {
+function EmptyState({ title, onCreate }: { title: string; onCreate: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center py-20 text-center">
       <div className="w-20 h-20 bg-teal-50 rounded-full flex items-center justify-center mb-4">
@@ -252,9 +252,9 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
           <path d="M19.5 21a3 3 0 003-3v-4.5a3 3 0 00-3-3h-15a3 3 0 00-3 3V18a3 3 0 003 3h15zM1.5 10.146V6a3 3 0 013-3h5.379a2.25 2.25 0 011.59.659l2.122 2.121c.14.141.33.22.53.22H19.5a3 3 0 013 3v1.146A4.483 4.483 0 0019.5 9h-15a4.483 4.483 0 00-3 1.146z" />
         </svg>
       </div>
-      <h2 className="text-xl font-bold text-teal-900 mb-2">No Projects Yet</h2>
+      <h2 className="text-xl font-bold text-teal-900 mb-2">No {title.toLowerCase()}</h2>
       <p className="text-ios-gray-600 mb-6 max-w-xs">
-        Create your first move plan project for a Smooth Transitions client.
+        Choose another view under Projects or start a new draft.
       </p>
       <button
         onClick={onCreate}
@@ -263,7 +263,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
           <path fillRule="evenodd" d="M12 3.75a.75.75 0 01.75.75v6.75h6.75a.75.75 0 010 1.5h-6.75v6.75a.75.75 0 01-1.5 0v-6.75H4.5a.75.75 0 010-1.5h6.75V4.5a.75.75 0 01.75-.75z" clipRule="evenodd" />
         </svg>
-        Create First Project
+        New Project
       </button>
     </div>
   );

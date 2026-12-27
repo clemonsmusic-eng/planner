@@ -122,7 +122,8 @@ export function SchedulePage() {
    * what the schedule lock already means — so read-only access rides on the
    * same flag rather than growing a second disabled path beside it.
    */
-  const readOnly = !can(state.access.level, 'editSchedule');
+  const historyOnly = activeProject?.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived' && !activeProject.schedule;
+  const readOnly = historyOnly || !can(state.access.level, 'editSchedule');
   const scheduleLocked = readOnly || !!activeProject?.inputs.scheduleLocked;
 
   /** Route an edit into the draft, starting one from the stored project. */
@@ -645,7 +646,9 @@ export function SchedulePage() {
           )}
 
           <div className="min-w-0 lg:flex-1 lg:overflow-y-auto">
-          {!schedule ? (
+          {historyOnly ? (
+            <p className="px-6 py-8 text-center text-sm text-ios-gray-600">No shifts were recorded for this completed project.</p>
+          ) : !schedule ? (
             <div className="flex flex-col items-center justify-center py-6 lg:py-16 gap-3 px-6 text-center">
               <p className="text-ios-gray-600 text-sm">No schedule generated yet.</p>
               <button

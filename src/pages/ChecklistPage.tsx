@@ -160,7 +160,7 @@ export function ChecklistPage() {
             <p className="text-xs text-teal-900 leading-snug">{CHECKLIST_STANDING_NOTE}</p>
           </div>
 
-          {view.isUndated && (
+          {view.isUndated && !(activeProject.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived') && (
             <button
               onClick={() => generateAndSaveSchedule(activeProject.id)}
               className="w-full flex items-center gap-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left active:bg-amber-100"

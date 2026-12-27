@@ -84,7 +84,7 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, activeTab: action.tab, crmCommunityId: action.crmCommunityId };
 
     case 'SET_PROJECT_LIST_FILTER':
-      return { ...state, projectListFilter: action.filter };
+      return { ...state, projectListFilter: action.filter === 'all' ? 'active' : action.filter };
 
     case 'SET_ACTIVE_PROJECT':
       return { ...state, activeProjectId: action.id };
@@ -376,7 +376,7 @@ const initialState: AppState = {
   lists: [],
   phaseTemplates: [],
   auctionSettings: { hourlyRate: 95, performanceLevel: 'Average' },
-  projectListFilter: 'all',
+  projectListFilter: 'active',
   checklistTemplate: [],
   supplies: [],
   supplyCategories: [],
@@ -508,6 +508,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const project = state.projects.find((p) => p.id === projectId);
     if (!project && !inputsOverride) return;
     const inputs = inputsOverride ?? project!.inputs;
+    if (inputs.fromCompletedHistory && inputs.status === 'archived' && !project?.schedule) return;
     const extBookings = buildExternalBookings(projectId);
     const schedule = generateSchedule(inputs, state.teamMembers, state.phaseTemplates, state.lists, extBookings, state.auctionSettings);
     dispatch({ type: 'SET_SCHEDULE', id: projectId, schedule });

@@ -112,7 +112,17 @@ export function PlanPage() {
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-          {!schedule ? (
+          {!schedule && activeProject.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived' ? (
+            <div className="rounded-xl bg-white p-5 text-sm text-ios-gray-600">
+              This completed project has no saved plan.
+              {can(state.access.level, 'editProjects') && (
+                <button onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'inputs' })}
+                  className="block min-h-[44px] font-semibold text-teal-700">
+                  Edit project details
+                </button>
+              )}
+            </div>
+          ) : !schedule ? (
             <NoScheduleState
               onGenerate={() => generateAndSaveSchedule(activeProject.id)}
               onEdit={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'inputs' })}
