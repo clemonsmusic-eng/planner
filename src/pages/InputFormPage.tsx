@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../store/AppContext';
+import { supabase } from '../lib/supabase';
 import { Card } from '../components/Card';
 import { FormField } from '../components/FormField';
 import { ProjectContacts } from '../components/ProjectContacts';
@@ -139,6 +140,21 @@ export function InputFormPage() {
     }
   }, [activeProject?.id]);
 
+  // A linked planner project can predate the room field. An explicit empty
+  // string means the user cleared the room and should stay empty.
+  useEffect(() => {
+    if (!supabase || state.access.level !== 'admin' || activeProject?.inputs.status !== 'archived'
+      || activeProject.inputs.roomNumber != null) return;
+    const controller = new AbortController();
+    supabase.from('completed_clients').select('room').eq('project_id', activeProject.id)
+      .abortSignal(controller.signal).maybeSingle().then(({ data }) => {
+        if (controller.signal.aborted || !data?.room) return;
+        setInputs((prev) => prev && prev.roomNumber == null ? { ...prev, roomNumber: data.room } : prev);
+      });
+    return () => controller.abort();
+  }, [state.access.level, activeProject?.id, activeProject?.inputs.status, activeProject?.inputs.roomNumber]);
+
+
   if (!activeProject || !inputs) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-4 px-6 text-center">
@@ -152,7 +168,7 @@ export function InputFormPage() {
           <p className="text-ios-gray-600 text-sm">Go to Projects tab and select or create a project.</p>
         </div>
         <button
-          onClick={() => { dispatch({ type: 'SET_PROJECT_LIST_FILTER', filter: 'all' }); dispatch({ type: 'SET_ACTIVE_TAB', tab: 'projects' }); }}
+          onClick={() => { dispatch({ type: 'SET_PROJECT_LIST_FILTER', filter: 'active' }); dispatch({ type: 'SET_ACTIVE_TAB', tab: 'projects' }); }}
           className="bg-teal-600 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px] active:opacity-80 lg:hover:opacity-90"
         >
           Go to Projects
@@ -183,6 +199,10 @@ export function InputFormPage() {
    * side, and the schedule is just the two move-day shifts.
    */
   const isInbound = inputs.moveType === 'Inbound';
+  const isArchived = inputs.status === 'archived';
+  const moveTypes = state.lists.find((list) => list.id === 'move-types')?.items ?? [];
+  const isFormComplete = Boolean(inputs.clientName?.trim() && (isArchived ||
+    (inputs.targetMoveDate && (isInbound || (inputs.earliestStartDate && budgetTotal > 0)))));
 
   /*
    * The Community dropdown reads from the CRM rather than a settings list —
@@ -267,7 +287,7 @@ export function InputFormPage() {
   );
 
   function saveAndGenerate(allProjects: boolean) {
-    if (!inputs || !activeProject) return;
+    if (!inputs || !activeProject || isLocked || !isFormComplete || isArchived) return;
     /*
      * Saving locks the inputs. Once a plan has been generated off these numbers
      * the schedule, the checklist dates and the crew bookings all hang off them,
@@ -289,8 +309,26 @@ export function InputFormPage() {
     setSaved(true);
   }
 
+  // Preserve the existing plan when filing a job or adding historical details.
+  function saveDetails(draft: ProjectInputs) {
+    if (!activeProject) return;
+    dispatch({
+      type: 'REPLACE_PROJECT',
+      project: {
+        ...activeProject,
+        inputs: { ...draft, isLocked: activeProject.inputs.isLocked, scheduleLocked: activeProject.inputs.scheduleLocked },
+        updatedAt: new Date().toISOString(),
+      },
+    });
+  }
+
   function handleSaveAndGenerate() {
-    if (!inputs || !activeProject) return;
+    if (!inputs || !activeProject || isLocked || !isFormComplete) return;
+    if (isArchived) {
+      saveDetails(inputs);
+      setSaved(true);
+      return;
+    }
     if (otherActiveUnlocked.length > 0) {
       setShowSavePrompt(true);
     } else {
@@ -301,7 +339,7 @@ export function InputFormPage() {
   function handleStatusChange(newStatus: 'draft' | 'active' | 'archived') {
     if (!activeProject || !inputs) return;
     update('status', newStatus);
-    dispatch({ type: 'UPDATE_PROJECT', id: activeProject.id, inputs: { ...inputs, status: newStatus } });
+    saveDetails({ ...inputs, status: newStatus });
   }
 
   function addDateOverride() {
@@ -344,11 +382,6 @@ export function InputFormPage() {
     if (!inputs) return;
     update('dateOverrides', inputs.dateOverrides.filter((o) => o.id !== id));
   }
-
-  const isFormComplete = Boolean(
-    inputs && inputs.clientName && inputs.targetMoveDate &&
-      (isInbound || (inputs.earliestStartDate && totalBudgetedHours(inputs.phaseBudgets) > 0))
-  );
 
   return (
     <div className="flex flex-col h-full">
@@ -432,16 +465,16 @@ export function InputFormPage() {
           {/* Save button */}
           <button
             onClick={handleSaveAndGenerate}
-            disabled={!isFormComplete}
+            disabled={isLocked || !isFormComplete}
             className={`flex-shrink-0 px-4 py-2 rounded-xl font-semibold text-sm min-h-[44px] transition-colors ${
-              isFormComplete
+              !isLocked && isFormComplete
                 ? saved
                   ? 'bg-green-100 text-green-800'
                   : 'bg-teal-600 text-white active:opacity-80 lg:hover:opacity-90'
                 : 'bg-ios-gray-100 text-ios-gray-500'
             }`}
           >
-            {saved ? 'Saved ✓' : 'Save & Plan'}
+            {saved ? 'Saved ✓' : isArchived ? 'Save details' : 'Save & Plan'}
           </button>
         </div>
       </div>
@@ -487,7 +520,7 @@ export function InputFormPage() {
               className={inputClass()}
             />
           </FormField>
-          <FormField label="Community" required hint="Managed in the CRM as Community contacts">
+          <FormField label="Community" required={!isArchived} hint="Managed in the CRM as Community contacts">
             <SelectField
               value={inputs.community}
               onChange={selectCommunity}
@@ -507,11 +540,22 @@ export function InputFormPage() {
               </p>
             )}
           </FormField>
-          <FormField label="Move Type" required>
+          <FormField label="Room/Apartment #">
+            <input
+              type="text"
+              aria-label="Room/Apartment #"
+              placeholder="e.g. 204B"
+              value={inputs.roomNumber ?? ''}
+              onChange={(e) => update('roomNumber', e.target.value)}
+              className={inputClass()}
+            />
+          </FormField>
+          <FormField label="Move Type" required={!isArchived}>
             <SelectField
               value={inputs.moveType}
               onChange={(v) => update('moveType', v as MoveType)}
-              options={state.lists.find(l => l.id === 'move-types')?.items ?? []}
+              options={inputs.moveType && !moveTypes.includes(inputs.moveType) ? [inputs.moveType, ...moveTypes] : moveTypes}
+              placeholder="Select move type…"
             />
           </FormField>
           {/*
@@ -576,21 +620,22 @@ export function InputFormPage() {
         />
         <Card className="p-4 space-y-4">
           {!isInbound && (
-            <FormField label="Earliest Start Date" required hint="First visit / planning session">
+            <FormField label="Earliest Start Date" required={!isArchived} hint="First visit / planning session">
               <input
                 type="date"
                 value={inputs.earliestStartDate}
                 onChange={(e) => update('earliestStartDate', e.target.value)}
-                className={inputClass(!inputs.earliestStartDate)}
+                className={inputClass(!isArchived && !inputs.earliestStartDate)}
               />
             </FormField>
           )}
-          <FormField label="Target Move Date" required>
+          <FormField label="Target Move Date" required={!isArchived}
+            hint={isArchived && inputs.moveMonthDay && !inputs.targetMoveDate ? 'Recorded without a year · ' + inputs.moveMonthDay : undefined}>
             <input
               type="date"
               value={inputs.targetMoveDate}
               onChange={(e) => update('targetMoveDate', e.target.value)}
-              className={inputClass(!inputs.targetMoveDate)}
+              className={inputClass(!isArchived && !inputs.targetMoveDate)}
             />
           </FormField>
           {!isInbound && (
@@ -637,7 +682,7 @@ export function InputFormPage() {
               key={group.key}
               label={`${group.label} Hours`}
               hint={group.hint}
-              required={group.key === 'planning'}
+              required={!isArchived && group.key === 'planning'}
             >
               <input
                 type="number"
@@ -651,7 +696,7 @@ export function InputFormPage() {
                   })
                 }
                 placeholder="0"
-                className={inputClass(budgetTotal <= 0)}
+                className={inputClass(!isArchived && budgetTotal <= 0)}
               />
             </FormField>
           ))}
@@ -905,11 +950,11 @@ export function InputFormPage() {
                 : 'bg-ios-gray-200 text-ios-gray-500'
             }`}
           >
-            {saved ? 'Schedule Generated ✓' : 'Save & Generate Schedule'}
+            {isArchived ? (saved ? 'Saved ✓' : 'Save details') : (saved ? 'Schedule Generated ✓' : 'Save & Generate Schedule')}
           </button>
           {!isFormComplete && (
             <p className="text-center text-xs text-ios-gray-600 mt-2">
-              {isInbound
+              {isArchived ? 'Enter the client name to save details.' : isInbound
                 ? 'Fill in Client Name and Target Move Date to generate'
                 : 'Fill in Client Name, Dates, and Budgeted Hours to generate'}
             </p>
@@ -919,7 +964,9 @@ export function InputFormPage() {
       </fieldset>
 
       {/* Outside the fieldset: unlocking is the one control a lock must not disable. */}
-      {!saved && !isLocked && <FloatingSaveButton onSave={handleSaveAndGenerate} label="Save & Generate" />}
+      {!saved && !isLocked && isFormComplete && (
+        <FloatingSaveButton onSave={handleSaveAndGenerate} label={isArchived ? 'Save details' : 'Save & Generate'} />
+      )}
 
       {/*
         Save Prompt Modal. The backdrop and the dialog have to be ordered

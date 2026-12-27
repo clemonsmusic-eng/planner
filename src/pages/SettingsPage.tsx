@@ -116,7 +116,7 @@ function SettingsGroupCard({
 }) {
   return (
     <div data-group={group.label} className="bg-white rounded-2xl shadow-sm border border-ios-gray-200 overflow-hidden">
-      <button onClick={onToggle} className="w-full flex items-center justify-between px-4 py-4 min-h-[60px] active:bg-ios-gray-100 lg:hover:bg-ios-gray-100">
+      <button aria-expanded={open} onClick={onToggle} className="w-full flex items-center justify-between px-4 py-4 min-h-[60px] active:bg-ios-gray-100 lg:hover:bg-ios-gray-100">
         <div className="text-left">
           <p className="font-bold text-teal-900 text-base">{group.label}</p>
           <p className="text-xs text-ios-gray-500 mt-0.5">{group.subtitle}</p>
@@ -160,6 +160,7 @@ function AccordionSection({
       }`}
     >
       <button
+        aria-expanded={rearranging ? undefined : open}
         onClick={rearranging ? undefined : onToggle}
         // While rearranging the header is a handle, not a disclosure: opening a
         // panel mid-drag would move every row underneath the finger.
@@ -1218,6 +1219,14 @@ function ChecklistSectionCard({
 
 
 export function SettingsPage() {
+  return <SettingsPanels teamOnly={false} />;
+}
+
+export function TeamPage() {
+  return <SettingsPanels teamOnly />;
+}
+
+function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
   const { state, dispatch } = useApp();
 
   const [members, setMembers] = useState<TeamMember[]>(
@@ -1236,7 +1245,10 @@ export function SettingsPage() {
   );
   const [newServiceCategory, setNewServiceCategory] = useState('');
   const [isDirty, setIsDirty] = useState(false);
-  const [openSections, setOpenSections] = useState<Set<string>>(new Set());
+  const [openSections, setOpenSections] = useState<Set<string>>(() => new Set(teamOnly ? ['team'] : []));
+  // Both screens share list storage. Keep the other screen's latest values
+  // and skip untouched sections when an admin saves a draft.
+  const baseline = useRef({ members, lists, phaseTemplates, auctionSettings, checklistTemplate, services });
   const [openGroups, setOpenGroups] = useState<Set<SettingsGroupKey>>(new Set());
   const [subOrder, setSubOrder] = useState<SettingsOrder>(() => loadSettingsOrder());
   const [rearranging, setRearranging] = useState(false);
@@ -1398,12 +1410,21 @@ export function SettingsPage() {
   }
 
   function save() {
-    dispatch({ type: 'UPDATE_TEAM_MEMBERS', members });
-    dispatch({ type: 'UPDATE_LISTS', lists });
-    dispatch({ type: 'UPDATE_PHASE_TEMPLATES', phaseTemplates });
-    dispatch({ type: 'UPDATE_AUCTION_SETTINGS', settings: auctionSettings });
-    dispatch({ type: 'UPDATE_CHECKLIST_TEMPLATE', checklistTemplate });
-    dispatch({ type: 'UPDATE_SERVICES', services });
+    if (state.access.level !== 'admin') return;
+    const before = baseline.current;
+    if (teamOnly) {
+      if (members !== before.members) dispatch({ type: 'UPDATE_TEAM_MEMBERS', members });
+    } else {
+      if (phaseTemplates !== before.phaseTemplates) dispatch({ type: 'UPDATE_PHASE_TEMPLATES', phaseTemplates });
+      if (auctionSettings !== before.auctionSettings) dispatch({ type: 'UPDATE_AUCTION_SETTINGS', settings: auctionSettings });
+      if (checklistTemplate !== before.checklistTemplate) dispatch({ type: 'UPDATE_CHECKLIST_TEMPLATE', checklistTemplate });
+      if (services !== before.services) dispatch({ type: 'UPDATE_SERVICES', services });
+    }
+    if (lists !== before.lists) {
+      const changes = new Map(lists.filter((list, i) => list !== before.lists[i]).map((list) => [list.id, list]));
+      dispatch({ type: 'UPDATE_LISTS', lists: state.lists.map((list) => changes.get(list.id) ?? list) });
+    }
+    baseline.current = { members, lists, phaseTemplates, auctionSettings, checklistTemplate, services };
     setIsDirty(false);
   }
 
@@ -1474,7 +1495,7 @@ export function SettingsPage() {
             </p>
             <div className="space-y-1">
               {/* Header row */}
-              <div className="grid grid-cols-[1fr_120px_120px] gap-2 px-1 pb-1">
+              <div className="hidden sm:grid grid-cols-[1fr_120px_120px] gap-2 px-1 pb-1">
                 <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wide">Member</span>
                 <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wide text-center">Pack & Sort</span>
                 <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wide text-center">Cleanout</span>
@@ -1482,31 +1503,34 @@ export function SettingsPage() {
               {members.map((member, i) => {
                 const exp = member.experience ?? { packAndSort: 'Average', cleanout: 'Average' };
                 return (
-                  <div key={member.id} className="grid grid-cols-[1fr_120px_120px] gap-2 items-center bg-ios-gray-50 rounded-xl px-3 py-2 border border-ios-gray-200">
-                    <span className="text-sm font-medium text-teal-900 truncate">{member.name}</span>
+                  <div key={member.id} className="grid grid-cols-2 sm:grid-cols-[1fr_120px_120px] gap-2 items-center bg-ios-gray-50 rounded-xl px-3 py-2 border border-ios-gray-200">
+                    <span className="col-span-2 sm:col-span-1 text-sm font-medium text-teal-900 break-words">{member.name}</span>
                     {(['packAndSort', 'cleanout'] as const).map((cat) => (
-                      <select
-                        key={cat}
-                        value={exp[cat]}
-                        onChange={(e) => {
-                          const updated: TeamMember = {
-                            ...member,
-                            experience: { ...exp, [cat]: e.target.value as ExperienceLevel },
-                          };
-                          updateMember(i, updated);
-                        }}
-                        className={`min-h-[36px] rounded-lg border px-2 py-1 text-sm font-semibold text-center appearance-none cursor-pointer transition-colors ${
-                          exp[cat] === 'High'
-                            ? 'bg-green-100 border-green-300 text-green-800'
-                            : exp[cat] === 'Low'
-                            ? 'bg-amber-100 border-amber-300 text-amber-800'
-                            : 'bg-ios-gray-100 border-ios-gray-300 text-ios-gray-700'
-                        }`}
-                      >
-                        <option value="High">High</option>
-                        <option value="Average">Average</option>
-                        <option value="Low">Low</option>
-                      </select>
+                      <label key={cat} className="flex flex-col min-w-0 gap-1 text-xs text-ios-gray-600">
+                        <span className="sm:sr-only">{cat === 'packAndSort' ? 'Pack & Sort' : 'Cleanout'}</span>
+                        <select
+                          aria-label={member.name + ' ' + (cat === 'packAndSort' ? 'Pack & Sort' : 'Cleanout')}
+                          value={exp[cat]}
+                          onChange={(e) => {
+                            const updated: TeamMember = {
+                              ...member,
+                              experience: { ...exp, [cat]: e.target.value as ExperienceLevel },
+                            };
+                            updateMember(i, updated);
+                          }}
+                          className={`min-h-[44px] min-w-0 rounded-lg border px-2 py-1 text-sm font-semibold text-center appearance-none cursor-pointer transition-colors ${
+                            exp[cat] === 'High'
+                              ? 'bg-green-100 border-green-300 text-green-800'
+                              : exp[cat] === 'Low'
+                              ? 'bg-amber-100 border-amber-300 text-amber-800'
+                              : 'bg-ios-gray-100 border-ios-gray-300 text-ios-gray-700'
+                          }`}
+                        >
+                          <option value="High">High</option>
+                          <option value="Average">Average</option>
+                          <option value="Low">Low</option>
+                        </select>
+                      </label>
                     ))}
                   </div>
                 );
@@ -1886,7 +1910,7 @@ export function SettingsPage() {
         style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)', paddingBottom: '12px' }}
       >
         <div className="flex items-center gap-2">
-          <h1 className="text-xl font-bold text-teal-900 flex-1">Settings</h1>
+          <h1 className="text-xl font-bold text-teal-900 flex-1">{teamOnly ? 'Team' : 'Settings'}</h1>
           <button
             onClick={() => { setRearranging((v) => !v); setOpenSections(new Set()); }}
             aria-pressed={rearranging}
@@ -1911,8 +1935,27 @@ export function SettingsPage() {
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
 
-        {SETTINGS_GROUPS.map((group) => {
-          const order = resolveOrder(group, subOrder);
+        {SETTINGS_GROUPS.filter((group) => (group.key === 'employees') === teamOnly).map((group) => {
+          const panels = resolveOrder(group, subOrder).map((subKey) => {
+            const sub = SUBS[subKey];
+            if (!sub) return null;
+            return (
+              <AccordionSection
+                key={subKey}
+                title={sub.title}
+                subtitle={sub.subtitle}
+                open={!rearranging && openSections.has(subKey)}
+                onToggle={() => toggleSection(subKey)}
+                dragKey={subKey}
+                rearranging={rearranging}
+                dragging={dragSub === subKey}
+                onDragStart={(e) => beginDrag(subKey, e)}
+              >
+                {sub.body}
+              </AccordionSection>
+            );
+          });
+          if (teamOnly) return <React.Fragment key={group.key}>{panels}</React.Fragment>;
           return (
             <SettingsGroupCard
               key={group.key}
@@ -1920,25 +1963,7 @@ export function SettingsPage() {
               open={openGroups.has(group.key)}
               onToggle={() => toggleGroup(group.key)}
             >
-              {order.map((subKey) => {
-                const sub = SUBS[subKey];
-                if (!sub) return null;
-                return (
-                  <AccordionSection
-                    key={subKey}
-                    title={sub.title}
-                    subtitle={sub.subtitle}
-                    open={!rearranging && openSections.has(subKey)}
-                    onToggle={() => toggleSection(subKey)}
-                    dragKey={subKey}
-                    rearranging={rearranging}
-                    dragging={dragSub === subKey}
-                    onDragStart={(e) => beginDrag(subKey, e)}
-                  >
-                    {sub.body}
-                  </AccordionSection>
-                );
-              })}
+              {panels}
             </SettingsGroupCard>
           );
         })}

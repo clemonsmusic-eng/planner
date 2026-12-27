@@ -144,7 +144,8 @@ export function Navigation() {
    */
   function onFolderClick() {
     if (!hasProject) {
-      dispatch({ type: 'SET_PROJECT_LIST_FILTER', filter: 'all' });
+      if (!canOpenTab(level, 'projects')) return;
+      dispatch({ type: 'SET_PROJECT_LIST_FILTER', filter: 'active' });
       setTab('projects');
       return;
     }
@@ -186,6 +187,7 @@ export function Navigation() {
         {/* ── Project folder — the drawer handle ── */}
         <button
           ref={folderRef}
+          disabled={!hasProject && !canOpenTab(level, 'projects')}
           onClick={onFolderClick}
           aria-expanded={hasProject ? tabsOpen : undefined}
           aria-label={hasProject ? `${projectName || 'Project'} tabs` : 'Projects'}

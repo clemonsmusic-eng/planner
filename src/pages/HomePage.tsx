@@ -84,16 +84,11 @@ export function HomePage() {
             Browse
           </h2>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {/*
-              One door to the project list. Active, draft and archived are
-              collapsible categories on that page, so three buttons here were
-              three routes to the same screen.
-            */}
             <HomeButton
-              label="Projects"
-              count={state.projects.length}
+              label="Active Projects"
+              count={activeProjects.length}
               colorClass="bg-teal-600 text-white"
-              onClick={() => goToProjects('all')}
+              onClick={() => goToProjects('active')}
               icon={
                 <path d="M19.5 21a3 3 0 003-3V9a3 3 0 00-3-3h-5.379a.75.75 0 01-.53-.22L11.47 3.66A2.25 2.25 0 009.879 3H4.5a3 3 0 00-3 3v12a3 3 0 003 3h15z" />
               }

@@ -10,12 +10,12 @@ import { HamburgerMenu } from './components/HamburgerMenu';
 import { HomePage } from './pages/HomePage';
 import { ProjectListPage } from './pages/ProjectListPage';
 import { CompletedProjectsPage } from './pages/CompletedProjectsPage';
-import { canOpenTab } from './lib/access';
+import { canOpenPage } from './lib/pageAccess';
 import { InputFormPage } from './pages/InputFormPage';
 import { PlanPage } from './pages/PlanPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { ChecklistPage } from './pages/ChecklistPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { SettingsPage, TeamPage } from './pages/SettingsPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { ProjectInventoryPage } from './pages/ProjectInventoryPage';
 import { FloorPlansPage } from './pages/FloorPlansPage';
@@ -33,14 +33,15 @@ function AppContent() {
     switch (state.activeTab) {
       case 'home':      return <HomePage />;
       case 'projects':  return <ProjectListPage />;
-      case 'inputs':    return <InputFormPage />;
+      case 'inputs':    return <InputFormPage key={state.activeProjectId} />;
       case 'plan':      return <PlanPage />;
       case 'schedule':  return <SchedulePage key={state.activeProjectId} />;
       case 'checklist': return <ChecklistPage />;
-      case 'settings':  return <SettingsPage />;
+      case 'team':      return canOpenPage(state.access.level, 'team') && <TeamPage />;
+      case 'settings':  return canOpenPage(state.access.level, 'settings') && <SettingsPage />;
       case 'calendar':  return <CalendarPage />;
       case 'completed': return null;
-      case 'crm':       return canOpenTab(state.access.level, 'crm') && <CrmPage key={state.crmCommunityId} />;
+      case 'crm':       return canOpenPage(state.access.level, 'crm') && <CrmPage key={state.crmCommunityId} />;
       case 'furniture': return <ProjectInventoryPage key={state.activeProjectId} />;
       case 'floorplans':return <FloorPlansPage key={state.activeProjectId} />;
       case 'photos':    return <PhotosPage />;
@@ -74,7 +75,7 @@ function AppContent() {
           */}
           <div className="h-full lg:max-w-6xl lg:mx-auto">
             {/* Retain search, expanded details and scroll while visiting a community. */}
-            {(inDirectory || inCommunity) && canOpenTab(state.access.level, 'completed') && (
+            {(inDirectory || inCommunity) && canOpenPage(state.access.level, 'completed') && (
               <div className="h-full" hidden={!inDirectory}><CompletedProjectsPage /></div>
             )}
             {page}

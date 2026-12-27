@@ -6,13 +6,13 @@ const bundle = await build({
   stdin: {
     contents: `
       export * from './src/lib/completedProjects';
-      export { canOpenTab } from './src/lib/access';
+      export { canOpenPage } from './src/lib/pageAccess';
     `,
     resolveDir: process.cwd(),
   },
   bundle: true, format: 'esm', platform: 'node', write: false,
 });
-const { completedMoves, matchesMove, moveDateLabel, sortMoves, canOpenTab } =
+const { completedMoves, matchesMove, moveDateLabel, sortMoves, canOpenPage } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text + '\n//# sourceURL=completed.mjs').toString('base64'));
 
 function client(id, fields = {}) {
@@ -114,7 +114,42 @@ test('a point of contact is not automatically assigned power of attorney', () =>
 
 test('completed directory uses the same role restrictions as CRM', () => {
   for (const level of ['admin', 'pm', 'team']) {
-    assert.equal(canOpenTab(level, 'completed'), canOpenTab(level, 'crm'));
-    assert.equal(canOpenTab(level, 'completed'), level === 'admin');
+    assert.equal(canOpenPage(level, 'completed'), canOpenPage(level, 'crm'));
+    assert.equal(canOpenPage(level, 'completed'), level === 'admin');
+  }
+});
+
+test('history-only projects accept corrections, including clearing the room and changing community', () => {
+  const history = [client('original', { project_id: 'new', room: '3?', month_day: '9/6', crm_id: 'a', community: 'River Park East' })];
+  const projects = [project('new', {
+    fromCompletedHistory: true, roomNumber: '3B', clientName: 'Kit Green', contacts: [{ crmId: 'b' }],
+  })];
+  const [move] = completedMoves(history, projects, crm);
+  assert.equal(move.name, 'Kit Green');
+  assert.equal(move.lastName, 'Green');
+  assert.equal(move.crmId, 'b');
+  assert.equal(move.room, '3B');
+  assert.equal(move.date, '2026-01-04');
+  assert.equal(move.monthDay, '');
+  projects[0].inputs.roomNumber = '';
+  projects[0].inputs.targetMoveDate = '';
+  const [cleared] = completedMoves(history, projects, crm);
+  assert.equal(cleared.room, '');
+  assert.equal(moveDateLabel(cleared), '9/6');
+  assert.equal(history[0].room, '3?');
+});
+
+test('room edits preserve completed calendar dates and separate plan targets', () => {
+  const history = [client('old', { project_id: 'planned', move_date: '2026-01-17' })];
+  const projects = [project('planned', { roomNumber: '004-B' })];
+  const [move] = completedMoves(history, projects, crm);
+  assert.equal(move.date, '2026-01-17');
+  assert.equal(projects[0].inputs.targetMoveDate, '2026-01-04');
+  assert(matchesMove(move, '004-B'));
+});
+
+test('only admins can open Team', () => {
+  for (const level of ['admin', 'pm', 'team']) {
+    assert.equal(canOpenPage(level, 'team'), level === 'admin');
   }
 });

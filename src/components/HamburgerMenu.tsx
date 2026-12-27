@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { ACCESS_LABELS, can, canOpenTab } from '../lib/access';
+import { ACCESS_LABELS, can } from '../lib/access';
 import { AccessSheet } from './AccessSheet';
 import { SyncBadge } from './SyncBadge';
 import { useMenu } from './MenuContext';
 import { useApp } from '../store/AppContext';
 import { emptyPhaseBudgets } from '../lib/budgets';
-import { NAV_DESTINATIONS } from './navDestinations';
+import { MainMenuLinks } from './MainMenuLinks';
 
 /**
  * The phone menu: project switcher plus the destinations that don't fit in the
@@ -127,7 +127,7 @@ export function HamburgerMenu() {
       {/* Popover — rises out of the hamburger in the bottom-left corner */}
       <div
         aria-hidden={!isOpen}
-        className="lg:hidden fixed z-[55] w-[264px] bg-white rounded-2xl shadow-xl border border-ios-gray-200 flex flex-col overflow-hidden"
+        className="lg:hidden fixed z-[55] w-[264px] bg-white rounded-2xl shadow-xl border border-ios-gray-200 flex flex-col overflow-y-auto overscroll-contain"
         style={{
           left: '8px',
           maxWidth: 'calc(100vw - 16px)',
@@ -136,12 +136,15 @@ export function HamburgerMenu() {
           transformOrigin: 'bottom left',
           opacity: isOpen ? 1 : 0,
           transform: isOpen ? 'translateY(0) scale(1)' : 'translateY(10px) scale(0.94)',
+          visibility: isOpen ? 'visible' : 'hidden',
           pointerEvents: isOpen ? 'auto' : 'none',
           transition: 'opacity 160ms ease-out, transform 220ms cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
-        {/* Projects — top of the menu, scrolls when the list is long */}
-        <div className="flex-1 min-h-0 overflow-y-auto py-2">
+        <div className="flex-shrink-0 py-2 border-b border-ios-gray-200">
+          <MainMenuLinks onNavigate={(tab) => { dispatch({ type: 'SET_ACTIVE_TAB', tab }); close(); }} />
+        </div>
+        <div className="flex-shrink-0 py-2">
           {/* ── Active Projects ──────────────────────────────────── */}
           {activeProjects.length > 0 && (
             <div className="px-3 pt-2">
@@ -212,10 +215,11 @@ export function HamburgerMenu() {
 
           {/* ── Archived Projects (collapsible) ─────────────────── */}
           <div className="px-3 pb-1 mt-1">
-            {archivedProjects.length > 0 && (
+            {state.activeTab === 'projects' && state.projectListFilter === 'active' && archivedProjects.length > 0 && (
               <>
                 <button
                   onClick={() => setArchivedOpen(o => !o)}
+                  aria-expanded={archivedOpen}
                   className="w-full flex items-center justify-between px-3 py-2 rounded-xl active:bg-ios-gray-100 lg:hover:bg-ios-gray-100"
                 >
                   <div className="flex items-center gap-2">
@@ -240,7 +244,11 @@ export function HamburgerMenu() {
                       return (
                         <button
                           key={project.id}
-                          onClick={() => selectProject(project.id)}
+                          onClick={() => {
+                            dispatch({ type: 'SET_ACTIVE_PROJECT', id: project.id });
+                            dispatch({ type: 'SET_ACTIVE_TAB', tab: 'inputs' });
+                            close();
+                          }}
                           className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left transition-colors opacity-50 ${
                             isSelected ? 'bg-teal-50' : 'active:bg-ios-gray-100 lg:hover:bg-ios-gray-100'
                           }`}
@@ -275,26 +283,7 @@ export function HamburgerMenu() {
           </div>
         </div>
 
-        {/* Destinations — pinned to the bottom, directly above the hamburger */}
-        <div className="flex-shrink-0 border-t border-ios-gray-200 p-2 space-y-0.5">
-          {NAV_DESTINATIONS.filter((d) => canOpenTab(level, d.tab)).map(({ tab, label, icon }) => {
-            const isCurrent = state.activeTab === tab;
-            return (
-              <button
-                key={tab}
-                onClick={() => { dispatch({ type: 'SET_ACTIVE_TAB', tab }); close(); }}
-                tabIndex={isOpen ? 0 : -1}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left active:bg-ios-gray-100 lg:hover:bg-ios-gray-100 ${
-                  isCurrent ? 'bg-teal-50 text-teal-700' : 'text-teal-900'
-                }`}
-              >
-                <span className={`w-5 h-5 flex-shrink-0 ${isCurrent ? 'text-teal-600' : 'text-ios-gray-500'}`}>
-                  {icon}
-                </span>
-                <span className="text-sm font-semibold">{label}</span>
-              </button>
-            );
-          })}
+        <div className="flex-shrink-0 border-t border-ios-gray-200 p-2">
           <button
             onClick={() => setAccessOpen(true)}
             tabIndex={isOpen ? 0 : -1}

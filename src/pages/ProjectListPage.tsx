@@ -6,7 +6,7 @@ import { StatusBadge, getScheduleStatusVariant } from '../components/StatusBadge
 import type { Project, ProjectInputs } from '../types';
 import { formatDateLabel } from '../lib/dateUtils';
 import { ImportSheet } from '../components/ImportSheet';
-import { can, canOpenTab } from '../lib/access';
+import { can } from '../lib/access';
 
 function createDefaultInputs(): ProjectInputs {
   return {
@@ -43,7 +43,6 @@ function createNewProject(): Project {
 }
 
 const FILTER_LABELS: Record<string, string> = {
-  all: 'Projects',
   active: 'Active Projects',
   draft: 'Draft Projects',
   archived: 'Archived Projects',
@@ -62,9 +61,7 @@ export function ProjectListPage() {
 
   function handleSelectProject(project: Project) {
     dispatch({ type: 'SET_ACTIVE_PROJECT', id: project.id });
-    // Opening a project shows the plan, which is what it is for; the Input
-    // tab is where a project is set up, not where it is looked at.
-    dispatch({ type: 'SET_ACTIVE_TAB', tab: 'plan' });
+    dispatch({ type: 'SET_ACTIVE_TAB', tab: project.inputs.status === 'archived' ? 'inputs' : 'plan' });
   }
 
   function handleDeleteProject(id: string, e: React.MouseEvent) {
@@ -78,15 +75,8 @@ export function ProjectListPage() {
     }
   }
 
-  const filter = state.projectListFilter ?? 'all';
-  const allProjects = state.projects;
-  const projects = filter === 'all'
-    ? allProjects
-    : allProjects.filter((p) => (p.inputs.status ?? 'active') === filter);
-
-  const activeProjects = allProjects.filter(p => (p.inputs.status ?? 'active') === 'active');
-  const draftProjects = allProjects.filter(p => (p.inputs.status ?? 'active') === 'draft');
-  const archivedProjects = allProjects.filter(p => (p.inputs.status ?? 'active') === 'archived');
+  const filter = state.projectListFilter === 'all' ? 'active' : state.projectListFilter;
+  const projects = state.projects.filter((p) => (p.inputs.status ?? 'active') === filter);
 
   function renderCard(project: Project) {
     return (
@@ -121,14 +111,6 @@ export function ProjectListPage() {
             <h1 className="text-2xl font-bold text-teal-900 truncate">{FILTER_LABELS[filter] ?? 'Projects'}</h1>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
-            {canOpenTab(level, 'completed') && (
-              <button
-                onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'completed' })}
-                className="min-h-[36px] rounded-xl bg-teal-50 px-3 text-sm font-semibold text-teal-700 hover:bg-teal-100"
-              >
-                Completed
-              </button>
-            )}
             {/* Import can create the project it fills, so it lives with the
                 project list rather than inside one. */}
             {can(level, 'importFiles') && <button
@@ -148,23 +130,9 @@ export function ProjectListPage() {
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
-        {filter !== 'all' ? (
-          projects.length === 0
-            ? <EmptyState onCreate={handleCreateProject} />
-            : <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3">{projects.map(renderCard)}</div>
-        ) : (
-          <div className="space-y-3">
-            <CategoryGroup label="Active" count={activeProjects.length} dotClass="bg-green-500" defaultOpen>
-              {activeProjects.map(renderCard)}
-            </CategoryGroup>
-            <CategoryGroup label="Draft" count={draftProjects.length} dotClass="bg-amber-400">
-              {draftProjects.map(renderCard)}
-            </CategoryGroup>
-            <CategoryGroup label="Archived" count={archivedProjects.length} dotClass="bg-ios-gray-400">
-              {archivedProjects.map(renderCard)}
-            </CategoryGroup>
-          </div>
-        )}
+        {projects.length === 0
+          ? <EmptyState onCreate={handleCreateProject} />
+          : <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3">{projects.map(renderCard)}</div>}
       </div>
 
       {/* FAB */}
@@ -185,52 +153,6 @@ export function ProjectListPage() {
   );
 }
 
-
-/** One project category, collapsible. Counts show even while collapsed. */
-function CategoryGroup({
-  label,
-  count,
-  dotClass,
-  defaultOpen,
-  children,
-}: {
-  label: string;
-  count: number;
-  dotClass: string;
-  defaultOpen?: boolean;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(defaultOpen ?? false);
-  return (
-    <section className="bg-white rounded-2xl border border-ios-gray-200 overflow-hidden">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className="w-full flex items-center gap-2.5 px-4 py-3.5 min-h-[52px] text-left active:bg-ios-gray-50"
-      >
-        <span className={`w-2 h-2 rounded-full flex-shrink-0 ${dotClass}`} />
-        <span className="flex-1 text-sm font-semibold text-teal-900">{label}</span>
-        <span className="text-sm text-ios-gray-500">{count}</span>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 20 20"
-          fill="currentColor"
-          className={`w-5 h-5 text-ios-gray-400 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-        >
-          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-        </svg>
-      </button>
-      {open && (
-        <div className="border-t border-ios-gray-100 p-3 space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3">
-          {count === 0
-            ? <p className="text-sm text-ios-gray-500 text-center py-3 lg:col-span-full">No {label.toLowerCase()} projects.</p>
-            : children}
-        </div>
-      )}
-    </section>
-  );
-}
-
 function ProjectCard({
   project,
   onSelect,
@@ -245,7 +167,7 @@ function ProjectCard({
 }) {
   const { inputs, schedule } = project;
   const clientName = inputs.clientName || 'Unnamed Client';
-  const moveDate = inputs.targetMoveDate ? formatDateLabel(inputs.targetMoveDate) : 'No date set';
+  const moveDate = inputs.targetMoveDate ? formatDateLabel(inputs.targetMoveDate) : inputs.moveMonthDay || 'No date set';
 
   return (
     <Card onClick={onSelect} className="overflow-hidden">
@@ -274,7 +196,7 @@ function ProjectCard({
                 <path d="M10.75 10.818v2.614A3.13 3.13 0 0011.888 13c.482-.315.612-.648.612-.875 0-.227-.13-.56-.612-.875a3.13 3.13 0 00-1.138-.432zM8.33 8.62c.053.055.115.11.184.164.208.16.46.284.736.363V6.603a2.45 2.45 0 00-.35.13c-.14.065-.27.143-.386.233-.377.292-.514.627-.514.909 0 .184.058.39.33.615z" />
                 <path fillRule="evenodd" d="M9.99 2C5.58 2 2 5.58 2 9.99s3.58 7.99 7.99 7.99 7.99-3.58 7.99-7.99S14.4 2 9.99 2zM9.25 4.25v.426a2.716 2.716 0 00-1.543.848c-.498.583-.707 1.355-.707 2.064 0 .553.13 1.14.514 1.637.386.498.96.852 1.736 1.073v3.12c-.654-.129-1.2-.491-1.539-.882a.75.75 0 00-1.122.996c.574.649 1.43 1.147 2.661 1.244v.5a.75.75 0 001.5 0v-.522a2.986 2.986 0 001.686-.945 2.786 2.786 0 00.672-1.858c0-.636-.175-1.264-.6-1.77-.426-.508-1.062-.84-1.757-1.01V6.344c.371.095.68.277.888.483a.75.75 0 001.072-1.05 3.26 3.26 0 00-1.96-.954V4.25a.75.75 0 00-1.5 0z" clipRule="evenodd" />
               </svg>
-              <span>{inputs.community || 'No community'}</span>
+              <span>{inputs.community || 'No community'}{inputs.roomNumber && ' · Room ' + inputs.roomNumber}</span>
             </div>
             <div className="flex items-center gap-1.5 text-sm text-ios-gray-600">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 flex-shrink-0">

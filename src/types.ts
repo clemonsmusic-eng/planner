@@ -88,6 +88,9 @@ export interface ListCategory {
 
 // ─── Project Inputs ───────────────────────────────────────────────────────────
 export type MoveType =
+  | ''
+  | 'Inhouse'
+  | 'Outbound'
   | 'Full Move'
   | 'Long Distance Move'
   | 'Inbound'
@@ -212,6 +215,10 @@ export interface ProjectInputs {
   clientName: string;
   projectName: string;
   community: string;
+  roomNumber?: string;
+  /** A historical entry created without a separate move plan. */
+  fromCompletedHistory?: boolean;
+  moveMonthDay?: string;
   /**
    * Team member id of the PM who owns the job. Distinct from the PM the
    * scheduler assigns to a given shift — that can vary day to day, this is who
@@ -629,7 +636,7 @@ export interface Project {
 // ─── App State ────────────────────────────────────────────────────────────────
 export type TabName =
   | 'home' | 'projects' | 'inputs' | 'plan' | 'schedule' | 'checklist'
-  | 'settings' | 'calendar' | 'crm' | 'completed'
+  | 'settings' | 'team' | 'calendar' | 'crm' | 'completed'
   | 'furniture' | 'floorplans' | 'photos'
   | 'supplies' | 'project-supplies';
 

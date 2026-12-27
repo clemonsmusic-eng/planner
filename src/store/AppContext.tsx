@@ -6,7 +6,8 @@ import React, {
   useMemo,
   type ReactNode,
 } from 'react';
-import { DEFAULT_PASSCODES, canOpenTab, fallbackTab } from '../lib/access';
+import { DEFAULT_PASSCODES, fallbackTab } from '../lib/access';
+import { canOpenPage } from '../lib/pageAccess';
 import { useAuth, clampToCeiling } from './AuthContext';
 import { isRemoteEnabled } from '../lib/supabase';
 import { onRemoteChange, start as startSync, stop as stopSync } from '../lib/sync/engine';
@@ -328,7 +329,7 @@ function reducer(state: AppState, action: Action): AppState {
       saveAccess(action.access);
       // Dropping to a narrower level while standing on a tab it can't open
       // would leave a blank screen, so the move takes the view with it.
-      const activeTab = canOpenTab(action.access.level, state.activeTab)
+      const activeTab = canOpenPage(action.access.level, state.activeTab)
         ? state.activeTab
         : fallbackTab(action.access.level);
       return { ...state, access: action.access, activeTab };

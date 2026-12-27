@@ -61,20 +61,26 @@ function moveFor(history: CompletedClient | undefined, project: Project | undefi
   const inputs = project?.inputs;
   const clientName = inputs?.clientName?.trim() || '';
   const projectName = inputs?.projectName?.trim() || '';
-  const name = history
+  const editable = inputs?.fromCompletedHistory;
+  const name = history && !editable
     ? [history.first_name, history.last_name].filter(Boolean).join(' ')
     : clientName || projectName || 'Unnamed project';
-  const location = history?.community || inputs?.community?.trim() || '';
-  const linked = crm.find((c) => c.id === history?.crm_id)
+  const location = editable ? inputs.community.trim() : history?.community || inputs?.community?.trim() || '';
+  // A change of community replaces the old roster in project inputs.
+  const keepLink = !editable || inputs.contacts?.some((row) => row.crmId === history?.crm_id);
+  const linked = crm.find((c) => keepLink && c.id === history?.crm_id)
     ?? communityRoster(crm, location).find((c) => /^community$/i.test(c.contactType?.trim() || ''));
   const contacts = [...(history?.contacts ?? [])];
   for (const person of projectContacts(project, crm)) {
     if (!contacts.some((c) => c.name.toLowerCase() === person.name.toLowerCase())) contacts.push(person);
   }
+  // Original calendar dates take priority over separate planning targets.
+  const date = editable ? inputs.targetMoveDate :
+    history?.move_date || (history?.month_day ? '' : inputs?.targetMoveDate || project?.schedule?.suggestedDates?.moveDay || '');
   return {
     id: history ? 'client-' + history.id : 'project-' + project!.id,
     name,
-    lastName: history?.last_name || name.split(/\s+/).pop() || name,
+    lastName: (!editable && history?.last_name) || name.split(/\s+/).pop() || name,
     nickname: history?.nickname || '',
     projectId: project?.id,
     projectName,
@@ -82,10 +88,10 @@ function moveFor(history: CompletedClient | undefined, project: Project | undefi
     community: linked?.company || linked?.name || location,
     location: location || inputs?.destinationAddress || inputs?.originAddress || '',
     crmId: linked?.id,
-    room: history?.room || '',
-    date: history?.move_date || (history?.month_day ? '' : inputs?.targetMoveDate || project?.schedule?.suggestedDates?.moveDay || ''),
-    monthDay: history?.month_day || '',
-    moveType: history?.move_type || inputs?.moveType || '',
+    room: inputs?.roomNumber ?? history?.room ?? '',
+    date,
+    monthDay: date ? '' : history?.month_day || inputs?.moveMonthDay || '',
+    moveType: editable ? inputs.moveType : history?.move_type || inputs?.moveType || '',
     contacts,
     pets: history?.pets || '',
     notes: [history?.notes, inputs?.specialNotes].filter(Boolean).join('\n'),

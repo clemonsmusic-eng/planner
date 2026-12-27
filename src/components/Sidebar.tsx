@@ -5,12 +5,12 @@ import { SyncBadge } from './SyncBadge';
 import { useApp } from '../store/AppContext';
 import { useAddShift } from './AddShiftContext';
 import {
-  NAV_DESTINATIONS,
   PROJECT_TABS,
   DOC_DESTINATIONS,
   DOC_TABS,
   type Destination,
 } from './navDestinations';
+import { MainMenuLinks } from './MainMenuLinks';
 import type { TabName } from '../types';
 
 /** Matches the lg:pl-64 the page area reserves in App.tsx. */
@@ -98,21 +98,7 @@ export function Sidebar() {
 
       <div className="flex-1 overflow-y-auto py-3">
         {/* Global destinations */}
-        <nav className="px-2 space-y-0.5" aria-label="Main">
-          {NAV_DESTINATIONS.filter((d) => canOpenTab(level, d.tab)).map((d) => (
-            <SidebarLink
-              key={d.tab}
-              dest={d}
-              current={state.activeTab === d.tab}
-              onClick={() => {
-                // The projects list keeps whatever filter it was left on
-                // otherwise, which makes the link land somewhere unexpected.
-                if (d.tab === 'projects') dispatch({ type: 'SET_PROJECT_LIST_FILTER', filter: 'all' });
-                go(d.tab);
-              }}
-            />
-          ))}
-        </nav>
+        <MainMenuLinks onNavigate={go} />
 
         {/* Closing the project hides Files but preserves its own open state. */}
         {activeProject && (
