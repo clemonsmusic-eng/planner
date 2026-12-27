@@ -151,8 +151,8 @@ holding a year of work, syncing for the first time against a server that is
 still empty, would pull nothing over all of it and call that success. So the
 first move is a decision, not a default.
 
-Photos, floor plans and the furniture inventory are **not** part of this. They
-stay on the device they were added to; moving them is a later step.
+Project inventory entries and file metadata sync with their project.
+Photo and floor plan files transfer separately through Storage.
 
 ## What happens after that
 

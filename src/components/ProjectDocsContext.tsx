@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 
 /**
- * The project documents menu — Furniture Inventory, Floor Plans, Photos —
+ * The project documents menu — Project Inventory, Floor Plans, Photos —
  * which rises above the project folder in the bottom bar and folds back into it.
  * Shared state because the button that opens it and the folder that dismisses it
  * are separate controls.

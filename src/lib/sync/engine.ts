@@ -438,9 +438,8 @@ export async function uploadEverything(): Promise<void> {
 /**
  * Take the server's copy, replacing what is on this device.
  *
- * The other half of the first decision. Everything local for the shared
- * collections goes; photos, floor plans and the furniture inventory are on the
- * device rather than in these tables, so they are untouched either way.
+ * The project rows include inventory entries and file metadata. File contents
+ * are cached separately on the device.
  */
 export async function adoptServer(): Promise<void> {
   if (!supabase) return;

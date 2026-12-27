@@ -68,7 +68,7 @@ export const DEFAULT_CHECKLIST_TEMPLATE: ChecklistTemplateSection[] = [
       { id: 'fv-4', group: 'Client Visit', text: 'Explain our colored masking tape system', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'PM', note: 'RED — stays in home for dispersal. GREEN — goes to new home. BLUE — goes to family. ORANGE — donation. YELLOW — other designations. Do not put tape directly on gold leaf, paintings, or delicate finishes.' },
       { id: 'fv-5', group: 'Client Visit', text: 'Take pictures and measurements of the furniture "wishlist" (width across front edge and the depth)', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
       { id: 'fv-6', group: 'Client Visit', text: 'Take pictures of the entire room in its natural state', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
-      { id: 'fv-7', group: 'Client Visit', text: 'Use a legal pad or furniture inventory sheet to track number, description, measurements, and which room each piece should go to', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
+      { id: 'fv-7', group: 'Client Visit', text: 'Use a legal pad or project inventory sheet to track number, description, measurements, and which room each piece should go to', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
       { id: 'fv-8', group: 'Client Visit', text: 'Use the alphanumeric numbering system for furniture — A1, A2, B1, B2, etc.', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
       { id: 'fv-9', group: 'Client Visit', text: 'Check that Sleep Number beds, mechanical platform beds, and lift recliners are working properly', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
       { id: 'fv-12', group: 'Client Visit', text: 'Get email / contact information', anchor: 'first-visit', offsetDays: 0, offsetMode: 'calendar', owner: 'Client' },
@@ -132,7 +132,7 @@ export const DEFAULT_CHECKLIST_TEMPLATE: ChecklistTemplateSection[] = [
       { id: 'ld-2', text: 'Use extra packing materials to account for vibration time on the moving truck', anchor: 'final-pack', offsetDays: 0, offsetMode: 'calendar', owner: 'Specialist' },
       { id: 'ld-3', text: 'NO liquids, perishables, flammables, combustibles, or plants on moving trucks or in storage units', anchor: 'final-pack', offsetDays: 0, offsetMode: 'calendar', owner: 'Specialist' },
       { id: 'ld-4', text: 'Artwork, mirrors, and televisions must be boxed or crated', anchor: 'final-pack', offsetDays: 0, offsetMode: 'calendar', owner: 'Specialist' },
-      { id: 'ld-1', text: 'Send the inbound (destination) SMM the box count, furniture inventory, floor plan, and move contact information', anchor: 'final-pack', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
+      { id: 'ld-1', text: 'Send the inbound (destination) SMM the box count, project inventory, floor plan, and move contact information', anchor: 'final-pack', offsetDays: 0, offsetMode: 'calendar', owner: 'PM' },
     ],
   },
   {

@@ -1,7 +1,7 @@
 import { useApp } from '../store/AppContext';
 import { PLAN_SECTIONS, buildClientDocument, buildPlanDocument, planFileStem } from '../lib/planDocument';
 import { ICS_SECTIONS, SCHEDULE_SECTIONS, buildScheduleDocument } from '../lib/scheduleDocument';
-import { downloadBlob } from '../lib/furnitureExport';
+import { downloadBlob } from '../lib/inventoryExport';
 import { ExportButton, type Audience, type ExportFormat } from './ExportButton';
 import type { DocumentModel } from '../lib/docModel';
 import type { Project, ScheduleResult } from '../types';

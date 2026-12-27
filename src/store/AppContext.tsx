@@ -613,7 +613,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   // ── Documents ───────────────────────────────────────────────────────────────
-  // Furniture rows and file metadata. Blobs go to IndexedDB via lib/fileStore;
+  // Inventory rows and file metadata. Blobs go to IndexedDB via lib/fileStore;
   // only what's small enough for localStorage is written back through here.
 
   /**

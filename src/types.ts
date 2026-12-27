@@ -484,18 +484,25 @@ export interface ProjectChecklist {
 
 // ─── Project documents ────────────────────────────────────────────────────────
 
+export const INVENTORY_CATEGORIES = ['furniture', 'pictures', 'lamps', 'rugs'] as const;
+export type InventoryCategory = typeof INVENTORY_CATEGORIES[number];
+
 /**
- * One row of the Furniture Inventory sheet. Columns mirror the printed form:
+ * One row of the Project Inventory sheet. Columns mirror the printed form:
  * # · Item · W · D · H · 🖤 · Origination Location · Destination Location · Comments.
  * Dimensions stay strings so "36", "36 in" and "36.5" all survive as typed.
  */
-export interface FurnitureItem {
+export interface InventoryItem {
   id: string;
+  /** Rows saved before the four sheets were introduced belong to Furniture. */
+  category?: InventoryCategory;
+  /** Missing means automatic. An empty string keeps a continuation line unnumbered. */
+  itemNumber?: string;
   item: string;
   width: string;
   depth: string;
   height: string;
-  /** The 🖤 column — the client's furniture wishlist. */
+  /** The 🖤 column — the client's wishlist. */
   wishlist: boolean;
   originLocation: string;
   destinationLocation: string;
@@ -539,7 +546,8 @@ export interface SupplyUsage {
 }
 
 export interface ProjectDocuments {
-  furniture: FurnitureItem[];
+  /** Original storage key retained across app versions for all four categories. */
+  furniture: InventoryItem[];
   floorPlans: ProjectFile[];
   photos: Partial<Record<PhotoFolder, ProjectFile[]>>;
   supplyUsage?: SupplyUsage[];

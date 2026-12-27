@@ -33,7 +33,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     key: 'project',
     label: 'Project Settings',
     subtitle: 'What a job is made of',
-    // Locations feeds the furniture inventory's from/to menus. It has no group
+    // Locations feeds the project inventory's from/to menus. It has no group
     // of its own in the layout brief, and it is a per-project list, so it sits
     // here rather than being dropped and losing its only editor.
     subs: ['list:move-types', 'services', 'checklist', 'auctionDefaults', 'list:locations'],

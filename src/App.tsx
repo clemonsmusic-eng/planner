@@ -15,7 +15,7 @@ import { SchedulePage } from './pages/SchedulePage';
 import { ChecklistPage } from './pages/ChecklistPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { CalendarPage } from './pages/CalendarPage';
-import { FurnitureInventoryPage } from './pages/FurnitureInventoryPage';
+import { ProjectInventoryPage } from './pages/ProjectInventoryPage';
 import { FloorPlansPage } from './pages/FloorPlansPage';
 import { PhotosPage } from './pages/PhotosPage';
 import { SupplyInventoryPage } from './pages/SupplyInventoryPage';
@@ -36,7 +36,7 @@ function AppContent() {
       case 'settings':  return <SettingsPage />;
       case 'calendar':  return <CalendarPage />;
       case 'crm':       return <CrmPage />;
-      case 'furniture': return <FurnitureInventoryPage />;
+      case 'furniture': return <ProjectInventoryPage key={state.activeProjectId} />;
       case 'floorplans':return <FloorPlansPage />;
       case 'photos':    return <PhotosPage />;
       case 'supplies':  return <SupplyInventoryPage />;

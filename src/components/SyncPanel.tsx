@@ -128,7 +128,7 @@ export function SyncPanel() {
       <p className="text-[11px] text-ios-gray-500 leading-snug">
         Projects, the team, the contact book, Settings, photos and floor plans are all shared.
         Photos are fetched when you open them rather than downloaded to every device, so the
-        first look at one needs a connection. The furniture inventory travels with its project.
+        first look at one needs a connection. Each project includes its inventory.
       </p>
 
       {confirm === 'upload' && (
@@ -144,7 +144,7 @@ export function SyncPanel() {
       {confirm === 'adopt' && (
         <ConfirmSheet
           title="Use the server's copy"
-          message="Projects, the team, the contact book and Settings on this device are replaced by what is on the server. Anything here that was never uploaded is lost. Photos, floor plans and the furniture inventory stay where they are."
+          message="The server’s copy will replace projects, including their inventories and file lists, the team, the contact book and Settings on this device. You’ll lose any changes you haven’t uploaded."
           confirmLabel="Replace this device"
           onConfirm={() => { setConfirm(null); void adoptServer(); }}
           onClose={() => setConfirm(null)}

@@ -13,14 +13,14 @@ export interface PdfTableColumn {
   /** Share of the printable width, relative to the other columns. */
   weight: number;
   align?: 'left' | 'center';
+  checkbox?: boolean;
 }
 
 export interface PdfTableOptions {
   title: string;
   subtitle?: string;
   columns: PdfTableColumn[];
-  rows: string[][];
-  /** Landscape Letter by default, matching the printed inventory sheet. */
+  sections: { label: string; rows: string[][] }[];
   landscape?: boolean;
 }
 
@@ -97,6 +97,7 @@ function wrap(text: string, width: number, size: number, bold: boolean, maxLines
   }
   if (lines.length < maxLines && line) lines.push(line);
 
+  if (maxLines === Infinity) return lines;
   return lines.slice(0, maxLines).map((l, i) => {
     const isLast = i === Math.min(lines.length, maxLines) - 1;
     const overflowed = isLast && lines.length >= maxLines && textWidth(l, size, bold) > width;
@@ -114,14 +115,12 @@ export function buildTablePdf(options: PdfTableOptions): Blob {
   const landscape = options.landscape ?? true;
   const pageW = landscape ? 792 : 612;
   const pageH = landscape ? 612 : 792;
-  const margin = 36;
+  const margin = 24;
   const printable = pageW - margin * 2;
-
-  const fontSize = 8.5;
-  const headerSize = 8.5;
-  const lineHeight = 10;
-  const cellPad = 4;
-  const maxLinesPerCell = 3;
+  const fontSize = 8;
+  const headerSize = 7.5;
+  const lineHeight = 9;
+  const cellPad = 2;
 
   const totalWeight = options.columns.reduce((n, c) => n + c.weight, 0);
   const widths = options.columns.map((c) => (c.weight / totalWeight) * printable);
@@ -132,37 +131,49 @@ export function buildTablePdf(options: PdfTableOptions): Blob {
     x += w;
   }
 
-  // Lay the rows out first so we know where the page breaks fall.
-  const laidOut = options.rows.map((row) =>
-    row.map((value, i) =>
-      wrap(String(value ?? ''), widths[i] - cellPad * 2, fontSize, false, maxLinesPerCell)
-    )
-  );
-  const rowHeights = laidOut.map((cells) => {
-    const lines = Math.max(...cells.map((c) => c.length), 1);
-    return lines * lineHeight + cellPad * 2;
-  });
-
   const titleBlock = options.subtitle ? 44 : 30;
-  const headerRowHeight = headerSize + cellPad * 2;
-  const bottomLimit = margin + 16; // leaves room for the page footer
+  const headerRowHeight = 17;
+  const available = pageH - 2 * margin - 16 - titleBlock - headerRowHeight;
+  const maxLines = Math.floor((available - 2 * cellPad) / lineHeight);
+  type Row = { cells: string[][]; height: number };
+  const pages: { label: string; rows: Row[] }[] = [];
 
-  interface Page { start: number; end: number }
-  const pages: Page[] = [];
-  {
-    let i = 0;
-    while (i < laidOut.length) {
-      let y = pageH - margin - titleBlock - headerRowHeight;
-      const start = i;
-      while (i < laidOut.length && y - rowHeights[i] >= bottomLimit) {
-        y -= rowHeights[i];
-        i++;
+  // Every section starts on a fresh page. Split very long notes across pages
+  // without dropping the end of a comment or running through another column.
+  for (const section of options.sections) {
+    let rows: Row[] = [];
+    let space = available;
+    pages.push({ label: section.label, rows });
+    for (const row of section.rows) {
+      const cells = row.map((value, i) => {
+        const width = widths[i] - cellPad * 2;
+        const lines = wrap(value, width, fontSize, false, Infinity);
+        return lines.flatMap(line => {
+          if (textWidth(line, fontSize, false) <= width) return [line];
+          const chunks: string[] = [];
+          let part = '';
+          for (const c of line) {
+            if (part && textWidth(part + c, fontSize, false) > width) {
+              chunks.push(part);
+              part = '';
+            }
+            part += c;
+          }
+          return [...chunks, part];
+        });
+      });
+      const n = Math.max(1, ...cells.map(c => c.length));
+      for (let j = 0; j < n; j += maxLines) {
+        const height = Math.min(n - j, maxLines) * lineHeight + 2 * cellPad;
+        if (height > space) {
+          rows = [];
+          pages.push({ label: section.label, rows });
+          space = available;
+        }
+        rows.push({ cells: cells.map(c => c.slice(j, j + maxLines)), height });
+        space -= height;
       }
-      // A row taller than a whole page would loop forever; force progress.
-      if (i === start) i++;
-      pages.push({ start, end: i });
     }
-    if (pages.length === 0) pages.push({ start: 0, end: 0 });
   }
 
   const contents: string[] = pages.map((page, pageIndex) => {
@@ -173,11 +184,13 @@ export function buildTablePdf(options: PdfTableOptions): Blob {
     ops.push('BT /F2 15 Tf 0.07 0.28 0.25 rg');
     ops.push(`1 0 0 1 ${margin} ${y - 12} Tm (${pdfString(options.title)}) Tj`);
     ops.push('ET');
+    const right = pageW - margin - textWidth(page.label, 12, true);
+    ops.push(`BT /F2 12 Tf 0.07 0.28 0.25 rg 1 0 0 1 ${right} ${y - 12} Tm (${pdfString(page.label)}) Tj ET`);
     y -= options.subtitle ? 28 : 30;
 
     if (options.subtitle) {
       ops.push('BT /F1 9 Tf 0.35 0.35 0.35 rg');
-      ops.push(`1 0 0 1 ${margin} ${y} Tm (${pdfString(options.subtitle)}) Tj`);
+      ops.push(`1 0 0 1 ${margin} ${y} Tm (${pdfString(wrap(options.subtitle, printable, 9, false, 1)[0])}) Tj`);
       ops.push('ET');
       y -= 16;
     }
@@ -192,7 +205,7 @@ export function buildTablePdf(options: PdfTableOptions): Blob {
         col.align === 'center'
           ? xs[i] + widths[i] / 2 - textWidth(col.header, headerSize, true) / 2
           : xs[i] + cellPad;
-      ops.push(`1 0 0 1 ${cx.toFixed(2)} ${(headerTop - headerRowHeight + cellPad + 1).toFixed(2)} Tm (${pdfString(col.header)}) Tj`);
+      ops.push(`1 0 0 1 ${cx.toFixed(2)} ${(headerTop - headerRowHeight + 6).toFixed(2)} Tm (${pdfString(col.header)}) Tj`);
     });
     ops.push('ET');
     y = headerTop - headerRowHeight;
@@ -200,17 +213,27 @@ export function buildTablePdf(options: PdfTableOptions): Blob {
     // Body
     ops.push('0.5 w 0.80 0.80 0.80 RG');
     const tableTop = headerTop;
-    for (let r = page.start; r < page.end; r++) {
-      const h = rowHeights[r];
+    for (const { cells, height: h } of page.rows) {
+      cells.forEach((lines, i) => {
+        if (!options.columns[i].checkbox || !lines.length) return;
+        const left = xs[i] + widths[i] / 2 - 3.5;
+        const bottom = y - h / 2 - 3.5;
+        ops.push(`q 0.3 0.4 0.4 RG 0.7 w ${left} ${bottom} 7 7 re S`);
+        if (lines[0]) {
+          ops.push(`1.2 w ${left + 1} ${bottom + 3.5} m ${left + 3} ${bottom + 1.5} l ${left + 6} ${bottom + 5.5} l S`);
+        }
+        ops.push('Q');
+      });
       ops.push('BT /F1 ' + fontSize + ' Tf 0 0 0 rg');
-      laidOut[r].forEach((lines, i) => {
+      cells.forEach((lines, i) => {
+        if (options.columns[i].checkbox) return;
         lines.forEach((line, li) => {
           if (!line) return;
           const cx =
             options.columns[i].align === 'center'
               ? xs[i] + widths[i] / 2 - textWidth(line, fontSize, false) / 2
               : xs[i] + cellPad;
-          const cy = y - cellPad - (li + 1) * lineHeight + 2.5;
+          const cy = y - cellPad - (li + 1) * lineHeight + 1.6;
           ops.push(`1 0 0 1 ${cx.toFixed(2)} ${cy.toFixed(2)} Tm (${pdfString(line)}) Tj`);
         });
       });

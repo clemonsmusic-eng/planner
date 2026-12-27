@@ -5,7 +5,7 @@ import { FormField } from '../components/FormField';
 import { SelectField } from '../components/SelectField';
 import { contactSummary, emptyContactDetails, projectsUsingContact } from '../lib/contacts';
 import { contactsToCsv, contactsToVcf } from '../lib/contactsIo';
-import { downloadBlob } from '../lib/furnitureExport';
+import { downloadBlob } from '../lib/inventoryExport';
 import { CrmImportSheet } from '../components/CrmImportSheet';
 import type { DocumentModel } from '../lib/docModel';
 import type { CrmContact } from '../types';

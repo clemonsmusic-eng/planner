@@ -1,4 +1,4 @@
-import { PHOTO_FOLDERS, type FurnitureItem, type PhotoFolder, type ProjectDocuments, type ProjectFile } from '../types';
+import { PHOTO_FOLDERS, type PhotoFolder, type ProjectDocuments, type ProjectFile } from '../types';
 
 /** A project that has never had documents opened still needs a shape to render. */
 export function emptyDocuments(): ProjectDocuments {
@@ -15,20 +15,6 @@ export function normalizeDocuments(docs: ProjectDocuments | null | undefined): P
     // Every read and write of a project's documents passes through here, so a
     // field missing from this list is silently dropped on save.
     supplyUsage: docs.supplyUsage ?? [],
-  };
-}
-
-export function emptyFurnitureItem(): FurnitureItem {
-  return {
-    id: `fi-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    item: '',
-    width: '',
-    depth: '',
-    height: '',
-    wishlist: false,
-    originLocation: '',
-    destinationLocation: '',
-    comments: '',
   };
 }
 

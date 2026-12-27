@@ -1,9 +1,9 @@
 import { createZip, type ZipEntry } from './zip';
 
 /**
- * Minimal single-sheet .xlsx writer.
+ * Minimal .xlsx writer with a frozen header on each worksheet.
  *
- * An .xlsx is a ZIP of XML parts; this writes the four that Excel, Numbers and
+ * An .xlsx is a ZIP of XML parts; this writes the parts that Excel, Numbers and
  * Google Sheets all require, using inline strings so there's no shared-string
  * table to maintain. Enough for exporting a flat table, not a general
  * spreadsheet library.
@@ -49,7 +49,7 @@ function cell(ref: string, value: CellValue, bold: boolean): string {
   return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
 }
 
-export function buildXlsx(sheetName: string, columns: SheetColumn[], rows: CellValue[][]): Blob {
+function worksheet(columns: SheetColumn[], rows: CellValue[][]): string {
   const cols = columns
     .map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width ?? 14}" customWidth="1"/>`)
     .join('');
@@ -65,14 +65,21 @@ export function buildXlsx(sheetName: string, columns: SheetColumn[], rows: CellV
     .join('');
 
   const lastCol = columnLetter(Math.max(columns.length - 1, 0));
-  const sheet =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
     `<dimension ref="A1:${lastCol}${rows.length + 1}"/>` +
     `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
     `<cols>${cols}</cols>` +
     `<sheetData>${headerRow}${bodyRows}</sheetData>` +
+    `<autoFilter ref="A1:${lastCol}${rows.length + 1}"/>` +
     `</worksheet>`;
+}
+
+export function buildXlsx(columns: SheetColumn[], sheets: { name: string; rows: CellValue[][] }[]): Blob {
+  const parts = sheets.map(({ name, rows }, i) => ({
+    id: i + 1, name: esc(name.slice(0, 31)),
+    path: `worksheets/sheet${i + 1}.xml`, data: worksheet(columns, rows),
+  }));
 
   // Style 1 is the bold header; style 0 is the default Excel demands at index 0.
   const styles =
@@ -83,7 +90,8 @@ export function buildXlsx(sheetName: string, columns: SheetColumn[], rows: CellV
     `<fills count="1"><fill><patternFill patternType="none"/></fill></fills>` +
     `<borders count="1"><border/></borders>` +
     `<cellStyleXfs count="1"><xf/></cellStyleXfs>` +
-    `<cellXfs count="2"><xf xfId="0"/><xf fontId="1" applyFont="1" xfId="0"/></cellXfs>` +
+    `<cellXfs count="2"><xf xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf fontId="1" applyFont="1" xfId="0"/></cellXfs>` +
+    `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
     `</styleSheet>`;
 
   const entries: ZipEntry[] = [
@@ -95,7 +103,7 @@ export function buildXlsx(sheetName: string, columns: SheetColumn[], rows: CellV
         `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
         `<Default Extension="xml" ContentType="application/xml"/>` +
         `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-        `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        parts.map(p => `<Override PartName="/xl/${p.path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
         `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
         `</Types>`,
     },
@@ -113,7 +121,7 @@ export function buildXlsx(sheetName: string, columns: SheetColumn[], rows: CellV
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
         `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-        `<sheets><sheet name="${esc(sheetName).slice(0, 31)}" sheetId="1" r:id="rId1"/></sheets>` +
+        '<sheets>' + parts.map(p => `<sheet name="${p.name}" sheetId="${p.id}" r:id="rId${p.id}"/>`).join('') + '</sheets>' +
         `</workbook>`,
     },
     {
@@ -121,12 +129,12 @@ export function buildXlsx(sheetName: string, columns: SheetColumn[], rows: CellV
       data:
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+        parts.map(p => `<Relationship Id="rId${p.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${p.path}"/>`).join('') +
+        `<Relationship Id="rId${parts.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
         `</Relationships>`,
     },
     { name: 'xl/styles.xml', data: styles },
-    { name: 'xl/worksheets/sheet1.xml', data: sheet },
+    ...parts.map(p => ({ name: 'xl/' + p.path, data: p.data })),
   ];
 
   const zip = createZip(entries);
