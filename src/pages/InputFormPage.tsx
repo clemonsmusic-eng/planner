@@ -357,9 +357,9 @@ export function InputFormPage() {
         className="sticky top-0 z-10 bg-white border-b border-ios-gray-200 px-4"
         style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)', paddingBottom: '12px' }}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex max-sm:flex-wrap items-center gap-2">
           {/* Project picker */}
-          <div className="flex-1 min-w-0 relative">
+          <div className="w-full sm:flex-1 min-w-0 relative">
             <button
               onClick={() => setPickerOpen(o => !o)}
               className="flex items-center gap-1 min-w-0 max-w-full"
@@ -407,6 +407,7 @@ export function InputFormPage() {
           </div>
           {/* Status dropdown */}
           <select
+            aria-label="Project status"
             value={inputs.status ?? 'active'}
             onChange={(e) => handleStatusChange(e.target.value as 'draft' | 'active' | 'archived')}
             className={`flex-shrink-0 text-xs font-semibold px-2 py-1.5 rounded-full border border-transparent appearance-none cursor-pointer min-h-[36px] ${
@@ -419,7 +420,7 @@ export function InputFormPage() {
           >
             <option value="draft">Draft</option>
             <option value="active">Active</option>
-            <option value="archived">Archived</option>
+            <option value="archived">Completed</option>
           </select>
           {/* Lock button */}
           <LockButton

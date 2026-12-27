@@ -3,7 +3,7 @@ import { useApp } from '../store/AppContext';
 import { Card } from '../components/Card';
 import { FormField } from '../components/FormField';
 import { SelectField } from '../components/SelectField';
-import { contactSummary, emptyContactDetails, projectsUsingContact } from '../lib/contacts';
+import { communityRoster, contactSummary, emptyContactDetails, projectsUsingContact } from '../lib/contacts';
 import { contactsToCsv, contactsToVcf } from '../lib/contactsIo';
 import { downloadBlob } from '../lib/inventoryExport';
 import { CrmImportSheet } from '../components/CrmImportSheet';
@@ -28,8 +28,10 @@ const emptyCrmContact = (): CrmContact => ({
 
 export function CrmPage() {
   const { state, dispatch } = useApp();
+  const communityId = state.crmCommunityId;
+  const community = state.crmContacts.find((c) => c.id === communityId);
   const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(communityId ?? null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -37,6 +39,11 @@ export function CrmPage() {
   const contactTypes = state.lists.find((l) => l.id === 'crm-contact-type')?.items ?? [];
 
   const contacts = useMemo(() => {
+    if (communityId) {
+      if (!community) return [];
+      const roster = communityRoster(state.crmContacts, community.company || community.name);
+      return [community, ...roster.filter((c) => c.id !== communityId)];
+    }
     const q = query.trim().toLowerCase();
     const matched = q
       ? state.crmContacts.filter((c) =>
@@ -53,7 +60,7 @@ export function CrmPage() {
         a.contactType.localeCompare(b.contactType) ||
         contactSummary(a).localeCompare(contactSummary(b))
     );
-  }, [state.crmContacts, query]);
+  }, [state.crmContacts, query, communityId, community]);
 
   /** The projects that would break if this entry went. */
   const usedBy = (id: string) => projectsUsingContact(state.projects, id);
@@ -83,63 +90,83 @@ export function CrmPage() {
         className="sticky top-0 z-10 bg-white border-b border-ios-gray-200 px-4"
         style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)', paddingBottom: '12px' }}
       >
-        <div className="flex items-center gap-2 mb-2">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold text-teal-900 leading-tight">CRM</h1>
-            <p className="text-xs text-ios-gray-600">
-              {state.crmContacts.length} contact{state.crmContacts.length === 1 ? '' : 's'}
-            </p>
-          </div>
-          <button
-            onClick={() => setImporting(true)}
-            className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 text-teal-600 text-sm font-semibold min-h-[36px] active:opacity-70 lg:hover:opacity-80"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-              <path d="M9.25 13.25a.75.75 0 001.5 0V4.636l2.955 3.129a.75.75 0 001.09-1.03l-4.25-4.5a.75.75 0 00-1.09 0l-4.25 4.5a.75.75 0 101.09 1.03L9.25 4.636v8.614z" />
-              <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z" />
-            </svg>
-            Import
-          </button>
-          <button
-            onClick={() => setExportOpen(true)}
-            disabled={state.crmContacts.length === 0}
-            className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 text-teal-600 text-sm font-semibold min-h-[36px] active:opacity-70 lg:hover:opacity-80 disabled:opacity-40"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-              <path d="M10.75 2.75a.75.75 0 00-1.5 0v8.614L6.295 8.235a.75.75 0 10-1.09 1.03l4.25 4.5a.75.75 0 001.09 0l4.25-4.5a.75.75 0 00-1.09-1.03l-2.955 3.129V2.75z" />
-              <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z" />
-            </svg>
-            Export
-          </button>
-          <button
-            onClick={add}
-            aria-label="Add contact"
-            className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 text-white text-sm font-semibold min-h-[36px] active:opacity-80"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-              <path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z" />
-            </svg>
-            Add
-          </button>
-        </div>
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search company, name, type…"
-          aria-label="Search contacts"
-          className="w-full min-h-[40px] rounded-xl border border-ios-gray-300 bg-white px-3 text-base text-teal-900"
-        />
+        {communityId ? (
+          <>
+            <div className="flex items-center justify-between gap-2 text-sm text-teal-700 font-semibold">
+              <button className="min-h-[40px]" onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'completed' })}>
+                ← Completed Projects
+              </button>
+              <button className="min-h-[40px] rounded-xl px-3 bg-teal-50" onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'crm' })}>
+                All CRM
+              </button>
+            </div>
+            <h1 className="mt-2 text-xl font-bold text-teal-900 break-words">
+              CRM · {community ? community.company || community.name : 'Community'}
+            </h1>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-2 mb-2">
+              <div className="min-w-0 flex-1">
+                <h1 className="text-xl font-bold text-teal-900 leading-tight">CRM</h1>
+                <p className="text-xs text-ios-gray-600">
+                  {state.crmContacts.length} contact{state.crmContacts.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <button
+                onClick={() => setImporting(true)}
+                className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 text-teal-600 text-sm font-semibold min-h-[36px] active:opacity-70 lg:hover:opacity-80"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
+                  <path d="M9.25 13.25a.75.75 0 001.5 0V4.636l2.955 3.129a.75.75 0 001.09-1.03l-4.25-4.5a.75.75 0 00-1.09 0l-4.25 4.5a.75.75 0 101.09 1.03L9.25 4.636v8.614z" />
+                  <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z" />
+                </svg>
+                Import
+              </button>
+              <button
+                onClick={() => setExportOpen(true)}
+                disabled={state.crmContacts.length === 0}
+                className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 text-teal-600 text-sm font-semibold min-h-[36px] active:opacity-70 lg:hover:opacity-80 disabled:opacity-40"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
+                  <path d="M10.75 2.75a.75.75 0 00-1.5 0v8.614L6.295 8.235a.75.75 0 10-1.09 1.03l4.25 4.5a.75.75 0 001.09 0l4.25-4.5a.75.75 0 00-1.09-1.03l-2.955 3.129V2.75z" />
+                  <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z" />
+                </svg>
+                Export
+              </button>
+              <button
+                onClick={add}
+                aria-label="Add contact"
+                className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 text-white text-sm font-semibold min-h-[36px] active:opacity-80"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
+                  <path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z" />
+                </svg>
+                Add
+              </button>
+            </div>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search company, name, type…"
+              aria-label="Search contacts"
+              className="w-full min-h-[40px] rounded-xl border border-ios-gray-300 bg-white px-3 text-base text-teal-900"
+            />
+          </>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-3 lg:items-start">
         {contacts.length === 0 ? (
           <div className="lg:col-span-full flex flex-col items-center justify-center py-16 gap-3 text-center">
             <p className="text-sm text-ios-gray-600">
-              {state.crmContacts.length === 0
+              {communityId
+                ? 'This community is no longer in the CRM.'
+                : state.crmContacts.length === 0
                 ? 'No contacts yet.'
                 : 'Nothing matches that search.'}
             </p>
-            {state.crmContacts.length === 0 && (
+            {!communityId && state.crmContacts.length === 0 && (
               <button onClick={add} className="bg-teal-600 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px]">
                 Add the first contact
               </button>

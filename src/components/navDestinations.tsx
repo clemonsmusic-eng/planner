@@ -113,6 +113,16 @@ export const NAV_DESTINATIONS: Destination[] = [
     ),
   },
   {
+    tab: 'completed',
+    label: 'Completed Projects',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round" className="w-5 h-5" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="4" rx="1" />
+        <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M9 14l2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
     tab: 'calendar',
     label: 'Calendar',
     icon: (

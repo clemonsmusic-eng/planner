@@ -9,6 +9,8 @@ import { Sidebar } from './components/Sidebar';
 import { HamburgerMenu } from './components/HamburgerMenu';
 import { HomePage } from './pages/HomePage';
 import { ProjectListPage } from './pages/ProjectListPage';
+import { CompletedProjectsPage } from './pages/CompletedProjectsPage';
+import { canOpenTab } from './lib/access';
 import { InputFormPage } from './pages/InputFormPage';
 import { PlanPage } from './pages/PlanPage';
 import { SchedulePage } from './pages/SchedulePage';
@@ -24,6 +26,8 @@ import { CrmPage } from './pages/CrmPage';
 
 function AppContent() {
   const { state } = useApp();
+  const inDirectory = state.activeTab === 'completed';
+  const inCommunity = state.activeTab === 'crm' && !!state.crmCommunityId;
 
   const page = (() => {
     switch (state.activeTab) {
@@ -35,7 +39,8 @@ function AppContent() {
       case 'checklist': return <ChecklistPage />;
       case 'settings':  return <SettingsPage />;
       case 'calendar':  return <CalendarPage />;
-      case 'crm':       return <CrmPage />;
+      case 'completed': return null;
+      case 'crm':       return canOpenTab(state.access.level, 'crm') && <CrmPage key={state.crmCommunityId} />;
       case 'furniture': return <ProjectInventoryPage key={state.activeProjectId} />;
       case 'floorplans':return <FloorPlansPage key={state.activeProjectId} />;
       case 'photos':    return <PhotosPage />;
@@ -67,7 +72,13 @@ function AppContent() {
             Capped and centred so a page written for a 390px phone doesn't
             stretch a form field across a 27" monitor.
           */}
-          <div className="h-full lg:max-w-6xl lg:mx-auto">{page}</div>
+          <div className="h-full lg:max-w-6xl lg:mx-auto">
+            {/* Retain search, expanded details and scroll while visiting a community. */}
+            {(inDirectory || inCommunity) && canOpenTab(state.access.level, 'completed') && (
+              <div className="h-full" hidden={!inDirectory}><CompletedProjectsPage /></div>
+            )}
+            {page}
+          </div>
         </div>
       </main>
       <Navigation />

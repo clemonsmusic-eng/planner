@@ -6,7 +6,7 @@ import { StatusBadge, getScheduleStatusVariant } from '../components/StatusBadge
 import type { Project, ProjectInputs } from '../types';
 import { formatDateLabel } from '../lib/dateUtils';
 import { ImportSheet } from '../components/ImportSheet';
-import { can } from '../lib/access';
+import { can, canOpenTab } from '../lib/access';
 
 function createDefaultInputs(): ProjectInputs {
   return {
@@ -121,6 +121,14 @@ export function ProjectListPage() {
             <h1 className="text-2xl font-bold text-teal-900 truncate">{FILTER_LABELS[filter] ?? 'Projects'}</h1>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
+            {canOpenTab(level, 'completed') && (
+              <button
+                onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'completed' })}
+                className="min-h-[36px] rounded-xl bg-teal-50 px-3 text-sm font-semibold text-teal-700 hover:bg-teal-100"
+              >
+                Completed
+              </button>
+            )}
             {/* Import can create the project it fills, so it lives with the
                 project list rather than inside one. */}
             {can(level, 'importFiles') && <button

@@ -78,7 +78,7 @@ export function communityRoster(crm: CrmContact[], community: string): CrmContac
   const key = community.trim().toLowerCase();
   if (!key) return [];
   return crm.filter(
-    (c) => c.company.trim().toLowerCase() === key || c.name.trim().toLowerCase() === key
+    (c) => c.company?.trim().toLowerCase() === key || c.name?.trim().toLowerCase() === key
   );
 }
 

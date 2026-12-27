@@ -84,13 +84,14 @@ const HIDDEN_TABS: Record<AccessLevel, TabName[]> = {
   admin: [],
   // The contact book is the business's, not a job's — it outlives any project
   // and is edited far less often than it is read, so it stays with an admin.
-  pm: ['settings', 'supplies', 'crm'],
+  pm: ['settings', 'supplies', 'crm', 'completed'],
   // A Team Member gets the calendar, the schedule and the plan, and nothing
   // else — the level was defined by what it can see, not by what it can edit.
   team: [
     'settings',
     'inputs',
     'projects',
+    'completed',
     'supplies',
     'crm',
     'checklist',

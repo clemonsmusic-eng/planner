@@ -629,7 +629,7 @@ export interface Project {
 // ─── App State ────────────────────────────────────────────────────────────────
 export type TabName =
   | 'home' | 'projects' | 'inputs' | 'plan' | 'schedule' | 'checklist'
-  | 'settings' | 'calendar' | 'crm'
+  | 'settings' | 'calendar' | 'crm' | 'completed'
   | 'furniture' | 'floorplans' | 'photos'
   | 'supplies' | 'project-supplies';
 
@@ -637,6 +637,8 @@ export interface AppState {
   projects: Project[];
   activeProjectId: string | null;
   activeTab: TabName;
+  /** Only set when following a community from Completed Projects. */
+  crmCommunityId?: string;
   teamMembers: TeamMember[];
   lists: ListCategory[];
   phaseTemplates: PhaseTemplate[];

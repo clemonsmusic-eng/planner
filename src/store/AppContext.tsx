@@ -34,7 +34,7 @@ import { applyScheduleEdit } from '../lib/scheduleEdits';
 // ─── Actions ──────────────────────────────────────────────────────────────────
 
 type Action =
-  | { type: 'SET_ACTIVE_TAB'; tab: TabName }
+  | { type: 'SET_ACTIVE_TAB'; tab: TabName; crmCommunityId?: string }
   | { type: 'SET_PROJECT_LIST_FILTER'; filter: ProjectStatus | 'all' }
   | { type: 'SET_ACTIVE_PROJECT'; id: string | null }
   | { type: 'CREATE_PROJECT'; project: Project }
@@ -80,7 +80,7 @@ export type NewShift = ManualShift;
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'SET_ACTIVE_TAB':
-      return { ...state, activeTab: action.tab };
+      return { ...state, activeTab: action.tab, crmCommunityId: action.crmCommunityId };
 
     case 'SET_PROJECT_LIST_FILTER':
       return { ...state, projectListFilter: action.filter };
