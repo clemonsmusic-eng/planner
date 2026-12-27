@@ -9,6 +9,8 @@ export type Drawing =
   | { kind: 'dimensionLine'; start: Point; end: Point; offset: number };
 
 export interface Piece extends Point {
+  sourceId?: string;
+  light?: boolean;
   name: string;
   angle: number;
   width: number;
@@ -136,7 +138,11 @@ function binarySource(bytes: Uint8Array): Source {
       seen.add(rec);
       const level = rec.fields.level ?? inherited;
       if (rec.fields.furniture) addFurniture(rec.fields.furniture, level, depth + 1);
-      else items.push({ tag: rec.name.endsWith('HomeDoorOrWindow') ? 'doorOrWindow' : 'pieceOfFurniture', fields: rec.fields, level });
+      else {
+        const tag = rec.name.endsWith('HomeDoorOrWindow') ? 'doorOrWindow'
+          : rec.name.endsWith('HomeLight') ? 'light' : 'pieceOfFurniture';
+        items.push({ tag, fields: rec.fields, level });
+      }
     }
   }
   // New writers include flattened copies for compatibility. Read only one.
@@ -179,6 +185,7 @@ export function decodePlan(bytes: Uint8Array): Plan {
       const depth = num(f.depth);
       const opening = tag === 'doorOrWindow' || String(f.doorOrWindow) === 'true';
       floor.pieces.push({
+        sourceId: text(f.id) || undefined, light: tag === 'light',
         ...xy(f.x, f.y), width, depth, height: num(f.height), angle: num(f.angle), opening,
         planWidth: Math.max(1, num(f.widthInPlan, width)), planDepth: Math.max(1, num(f.depthInPlan, depth)),
         name: text(f.name) || (opening ? 'Door or window' : 'Furniture'),
@@ -186,4 +193,9 @@ export function decodePlan(bytes: Uint8Array): Plan {
     }
   }
   return { floors, selected: levels.get(selected) ?? 0 };
+}
+
+/** Use the same visible pieces in the plan viewer and Final inventory. */
+export function floorFurniture(floor: Floor) {
+  return floor.pieces.filter(piece => !piece.opening);
 }

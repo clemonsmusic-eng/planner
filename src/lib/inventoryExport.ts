@@ -1,7 +1,7 @@
 import { buildTablePdf, type PdfTableColumn } from './pdf';
 import { buildXlsx, type SheetColumn } from './xlsx';
 import { categoryNames, type InventorySheet } from './projectInventory';
-import type { Project } from '../types';
+import type { InventoryVersion, Project } from '../types';
 
 const columns: (SheetColumn & PdfTableColumn)[] = [
   { header: '#', width: 8, weight: 24, align: 'center' },
@@ -15,11 +15,11 @@ const columns: (SheetColumn & PdfTableColumn)[] = [
   { header: 'Comments', width: 48, weight: 151 },
 ];
 
-function baseName(project: Project, sheets: InventorySheet[], wishlist: boolean) {
+function baseName(project: Project, sheets: InventorySheet[], wishlist: boolean, version?: InventoryVersion) {
   const label = project.inputs.clientName || project.inputs.projectName || 'Project';
   const safe = label.replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-');
   const section = sheets.length === 1 ? '-' + categoryNames[sheets[0].category] : '';
-  return (safe || 'Project') + '-Project-Inventory' + section + (wishlist ? '-Wishlist' : '');
+  return (safe || 'Project') + '-Project-Inventory' + (version ? '-' + version : '') + section + (wishlist ? '-Wishlist' : '');
 }
 
 function values(row: InventorySheet['items'][number]) {
@@ -27,10 +27,10 @@ function values(row: InventorySheet['items'][number]) {
     row.originLocation, row.destinationLocation, row.comments];
 }
 
-export function inventoryToPdf(project: Project, sheets: InventorySheet[], wishlist: boolean) {
+export function inventoryToPdf(project: Project, sheets: InventorySheet[], wishlist: boolean, version?: InventoryVersion) {
   const { clientName, projectName, community } = project.inputs;
   const blob = buildTablePdf({
-    title: wishlist ? 'Project Inventory - Wishlist' : 'Project Inventory',
+    title: ['Project Inventory', version, wishlist && 'Wishlist'].filter(Boolean).join(' - '),
     subtitle: [clientName || projectName, community, new Date().toLocaleDateString()].filter(Boolean).join('  -  '),
     landscape: false,
     columns,
@@ -38,7 +38,7 @@ export function inventoryToPdf(project: Project, sheets: InventorySheet[], wishl
       const rows = items.map(values);
       // Leave room for handwritten entries on the printed form only.
       const last = { furniture: 43, pictures: 15, lamps: 10, rugs: 10 }[category];
-      if (!wishlist) {
+      if (!wishlist && version !== 'Final') {
         for (let n = nextNumber; n <= last; n++) {
           rows.push(columns.map((_, i) => i === 0 ? String(n) : ''));
         }
@@ -46,17 +46,17 @@ export function inventoryToPdf(project: Project, sheets: InventorySheet[], wishl
       return { label: categoryNames[category], rows };
     }),
   });
-  return { blob, filename: baseName(project, sheets, wishlist) + '.pdf' };
+  return { blob, filename: baseName(project, sheets, wishlist, version) + '.pdf' };
 }
 
-export function inventoryToXlsx(project: Project, sheets: InventorySheet[], wishlist: boolean) {
+export function inventoryToXlsx(project: Project, sheets: InventorySheet[], wishlist: boolean, version?: InventoryVersion) {
   const blob = buildXlsx(columns, sheets.map(({ category, items }) => ({
     name: categoryNames[category],
     rows: items.map(row => values(row).map((value, i) =>
       i >= 2 && i <= 4 ? numberOrText(value) : value
     )),
   })));
-  return { blob, filename: baseName(project, sheets, wishlist) + '.xlsx' };
+  return { blob, filename: baseName(project, sheets, wishlist, version) + '.xlsx' };
 }
 
 function numberOrText(value: string): number | string {

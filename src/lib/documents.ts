@@ -9,11 +9,10 @@ export function emptyDocuments(): ProjectDocuments {
 export function normalizeDocuments(docs: ProjectDocuments | null | undefined): ProjectDocuments {
   if (!docs) return emptyDocuments();
   return {
+    ...docs,
     furniture: docs.furniture ?? [],
     floorPlans: docs.floorPlans ?? [],
     photos: docs.photos ?? {},
-    // Every read and write of a project's documents passes through here, so a
-    // field missing from this list is silently dropped on save.
     supplyUsage: docs.supplyUsage ?? [],
   };
 }

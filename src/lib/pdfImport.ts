@@ -27,7 +27,7 @@ interface PageLine {
 
 type PdfTextItem = { str?: string; transform?: number[] };
 
-async function loadPdfjs() {
+export async function loadPdfjs() {
   const pdfjs = await import('pdfjs-dist');
   // The worker is bundled as a separate chunk and addressed through Vite so it
   // resolves under the app's base path on GitHub Pages as well as locally.

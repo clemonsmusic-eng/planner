@@ -37,7 +37,7 @@ function AppContent() {
       case 'calendar':  return <CalendarPage />;
       case 'crm':       return <CrmPage />;
       case 'furniture': return <ProjectInventoryPage key={state.activeProjectId} />;
-      case 'floorplans':return <FloorPlansPage />;
+      case 'floorplans':return <FloorPlansPage key={state.activeProjectId} />;
       case 'photos':    return <PhotosPage />;
       case 'supplies':  return <SupplyInventoryPage />;
       case 'project-supplies': return <ProjectSuppliesPage />;

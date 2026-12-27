@@ -494,6 +494,11 @@ export type InventoryCategory = typeof INVENTORY_CATEGORIES[number];
  */
 export interface InventoryItem {
   id: string;
+  /** Identifies a piece across revisions of an attached floor plan. */
+  planKey?: string;
+  planOrder?: number;
+  /** A matched Initial row may supply notes to only one Final item. */
+  initialItemId?: string;
   /** Rows saved before the four sheets were introduced belong to Furniture. */
   category?: InventoryCategory;
   /** Missing means automatic. An empty string keeps a continuation line unnumbered. */
@@ -535,6 +540,17 @@ export interface ProjectFile {
   addedAt: string;
 }
 
+export type InventoryVersion = 'Initial' | 'Final';
+
+export interface FinalInventory {
+  items: InventoryItem[];
+  /** Plan attachments are immutable. A revision arrives under a new file ID. */
+  source?: Pick<ProjectFile, 'id' | 'name'>;
+  /** Explicit exclusions survive a refresh and can be restored individually. */
+  removed?: InventoryItem[];
+  edited?: boolean;
+}
+
 /** One draw against the master supply inventory, logged on a project. */
 export interface SupplyUsage {
   id: string;
@@ -546,8 +562,10 @@ export interface SupplyUsage {
 }
 
 export interface ProjectDocuments {
-  /** Original storage key retained across app versions for all four categories. */
+  /** Original storage key retained for the Initial inventory. */
   furniture: InventoryItem[];
+  /** An empty saved Final is distinct from a Final that hasn't been started. */
+  finalInventory?: FinalInventory;
   floorPlans: ProjectFile[];
   photos: Partial<Record<PhotoFolder, ProjectFile[]>>;
   supplyUsage?: SupplyUsage[];

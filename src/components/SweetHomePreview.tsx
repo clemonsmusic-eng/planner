@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readPlan, type PlanFile } from '../lib/sweetHome/archive';
 import { bounds, inches, layout, type Background } from '../lib/sweetHome/geometry';
-import type { Floor, Piece, Point } from '../lib/sweetHome/plan';
+import { floorFurniture, type Floor, type Piece, type Point } from '../lib/sweetHome/plan';
 
 const degrees = (angle: number) => angle * 180 / Math.PI;
 const coordinates = (points: Point[]) => points.map(p => p.x + ',' + p.y).join(' ');
@@ -52,7 +52,7 @@ function FloorView({ floor, plan }: { floor: Floor; plan: PlanFile }) {
   const area = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number }>();
   const drawing = useMemo(() => layout(floor, background), [floor, background]);
-  const furniture = floor.pieces.filter(piece => !piece.opening);
+  const furniture = floorFurniture(floor);
   const image = floor.background;
 
   // Zoom the layout itself without adding scrollable blank margins on phones.

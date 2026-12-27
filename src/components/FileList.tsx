@@ -3,6 +3,7 @@ import { Card } from './Card';
 import { ConfirmSheet } from './ConfirmSheet';
 import { deleteFile, getFile, getFileUrl, putFile } from '../lib/fileStore';
 import { formatFileSize } from '../lib/documents';
+import { isNativePlan as isSweetHome } from '../lib/finalInventory';
 import type { ProjectFile } from '../types';
 
 const loadViewer = () => import('./SweetHomePreview').catch(() => ({
@@ -13,7 +14,6 @@ const loadViewer = () => import('./SweetHomePreview').catch(() => ({
   ),
 }));
 const SweetHomePreview = lazy(loadViewer);
-const isSweetHome = (file: ProjectFile) => /\.sh3[dx]$/i.test(file.name);
 
 /**
  * Upload / list / preview / delete for one folder of attachments.
