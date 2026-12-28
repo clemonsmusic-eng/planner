@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { PasscodeForm } from './PasscodeSettings';
+import { legacyPasscode, verifyPasscode } from '../lib/devicePasscodes';
 import { useApp } from '../store/AppContext';
 import { useAuth } from '../store/AuthContext';
 import { ACCESS_LEVELS, ACCESS_LABELS, RANK, isStepUp, type AccessLevel } from '../lib/access';
@@ -17,7 +19,7 @@ import { ACCESS_LEVELS, ACCESS_LABELS, RANK, isStepUp, type AccessLevel } from '
  * gets.
  */
 export function AccessSheet({ onClose }: { onClose: () => void }) {
-  const { state, dispatch } = useApp();
+  const { state, dispatch, confirmLeave } = useApp();
   const { level, passcodes } = state.access;
   const { remote, ceiling, profile, session, signOut, verifyPassword } = useAuth();
 
@@ -26,11 +28,18 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
   function choose(next: AccessLevel) {
     if (next === level) return onClose();
     // Above the account's role is not a locked door, it is a level this person
     // does not have. Nothing to enter.
     if (remote && RANK[next] > RANK[ceiling]) return;
+    if (!remote && next === 'pm' && !passcodes.pm && isStepUp(level, next)) return;
     if (isStepUp(level, next)) {
       setPending(next);
       setEntry('');
@@ -42,18 +51,22 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
   }
 
   async function confirm() {
-    if (!pending || pending === 'team') return;
-    if (remote) {
-      setBusy(true);
-      const ok = await verifyPassword(entry);
-      setBusy(false);
-      if (!ok) { setError('That password does not match this account.'); return; }
-    } else if (entry.trim() !== passcodes[pending]) {
-      setError('That passcode does not match.');
-      return;
+    if (busy || !pending || pending === 'team') return;
+    setBusy(true);
+    try {
+      const ok = remote ? await verifyPassword(entry) : await verifyPasscode(passcodes[pending], entry);
+      if (!active.current) return;
+      if (!ok) {
+        setError(remote ? 'That password does not match this account.' : 'That passcode does not match.');
+        return;
+      }
+      dispatch({ type: 'SET_ACCESS', access: { level: pending, passcodes } });
+      onClose();
+    } catch {
+      setError('Unable to verify access. Please try again.');
+    } finally {
+      if (active.current) setBusy(false);
     }
-    dispatch({ type: 'SET_ACCESS', access: { level: pending, passcodes } });
-    onClose();
   }
 
   return (
@@ -80,13 +93,24 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {pending ? (
+        {!remote && pending === 'admin' && !passcodes.admin ? (
+          <PasscodeForm level="admin" action="Set up Admin" onCancel={() => setPending(null)}
+            onSave={(code) => {
+              dispatch({ type: 'SET_ACCESS', access: { level: 'admin', passcodes: { ...passcodes, admin: code } } });
+              onClose();
+            }} />
+        ) : pending ? (
           <div className="space-y-3">
             <p className="text-sm text-teal-900">
               {remote
                 ? `Enter your account password to work as ${ACCESS_LABELS[pending]}.`
                 : `Enter the passcode for ${ACCESS_LABELS[pending]}.`}
             </p>
+            {!remote && pending !== 'team' && legacyPasscode(passcodes[pending]) && (
+              <p className="text-xs text-amber-800">
+                This device uses an older passcode. Have an admin replace any shared default in Settings → Passcodes.
+              </p>
+            )}
             <input
               type="password"
               autoFocus
@@ -102,6 +126,7 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
             {error && <p className="text-xs text-red-600">{error}</p>}
             <div className="flex gap-3">
               <button
+                disabled={busy}
                 onClick={() => setPending(null)}
                 className="flex-1 py-3 rounded-xl border border-ios-gray-300 text-ios-gray-600 font-semibold"
               >
@@ -121,15 +146,16 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
             <div className="space-y-2">
               {ACCESS_LEVELS.map((option) => {
                 const beyond = remote && RANK[option.level] > RANK[ceiling];
+                const unavailable = !remote && option.level === 'pm' && !passcodes.pm && isStepUp(level, 'pm');
                 return (
                   <button
                     key={option.level}
                     onClick={() => choose(option.level)}
-                    disabled={beyond}
+                    disabled={beyond || unavailable}
                     className={`w-full text-left rounded-xl border px-4 py-3 ${
                       option.level === level
                         ? 'border-teal-500 bg-teal-50'
-                        : beyond
+                        : beyond || unavailable
                         ? 'border-ios-gray-200 opacity-45'
                         : 'border-ios-gray-200 active:bg-ios-gray-50 lg:hover:bg-ios-gray-50'
                     }`}
@@ -146,7 +172,11 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
                           Not on your account
                         </span>
                       )}
-                      {!beyond && RANK[option.level] > RANK[level] && (
+                      {!remote && option.level === 'admin' && !passcodes.admin && level !== 'admin' && (
+                        <span className="text-xs text-teal-700 ml-auto">Set up</span>
+                      )}
+                      {unavailable && <span className="text-xs ml-auto">Set up in Settings</span>}
+                      {!unavailable && !beyond && RANK[option.level] > RANK[level] && (
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-ios-gray-400 ml-auto">
                           <path fillRule="evenodd" d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z" clipRule="evenodd" />
                         </svg>
@@ -166,7 +196,7 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
                   most this device can reach.
                 </p>
                 <button
-                  onClick={async () => { await signOut(); onClose(); }}
+                  onClick={() => { onClose(); confirmLeave(() => { void signOut(); }); }}
                   className="mt-4 w-full min-h-[44px] rounded-xl border border-ios-gray-300 text-ios-gray-700 font-semibold"
                 >
                   Sign Out
@@ -178,9 +208,10 @@ export function AccessSheet({ onClose }: { onClose: () => void }) {
                 this is a working mode on a shared device, not a login.
               */
               <p className="text-[11px] text-ios-gray-500 mt-4 leading-snug">
-                Levels control what this app shows. They are not a login — project data is stored in
-                this browser and someone determined can still reach it. Passcodes are changed in
-                Settings.
+                Device levels control which tools are visible. Anyone with access to this browser
+                can still reach local data. {!passcodes.admin
+                  ? 'The owner should set up Admin first, then set a Project Manager passcode in Settings.'
+                  : 'An admin can change passcodes in Settings.'}
               </p>
             )}
           </>

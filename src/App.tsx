@@ -73,7 +73,7 @@ function AppContent() {
             Capped and centred so a page written for a 390px phone doesn't
             stretch a form field across a 27" monitor.
           */}
-          <div className="h-full lg:max-w-6xl lg:mx-auto">
+          <div className={state.activeTab === 'crm' ? 'h-full' : 'h-full lg:max-w-6xl lg:mx-auto'}>
             {/* Retain search, expanded details and scroll while visiting a community. */}
             {(inDirectory || inCommunity) && canOpenPage(state.access.level, 'completed') && (
               <div className="h-full" hidden={!inDirectory}><CompletedProjectsPage /></div>

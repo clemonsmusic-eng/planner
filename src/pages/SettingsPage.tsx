@@ -1,104 +1,34 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { useApp } from '../store/AppContext';
+import { useApp, useUnsavedChanges } from '../store/AppContext';
+import { ALL_ROLES, AVAILABILITY_SLOTS, PHASE_TEMPLATES, getRoleQualifiers } from '../lib/data';
 import {
   SETTINGS_GROUPS, SUB_LABELS, resolveOrder,
   type SettingsGroup as SettingsGroupDef, type SettingsGroupKey, type SettingsOrder,
 } from '../lib/settingsLayout';
 import { loadSettingsOrder, saveSettingsOrder } from '../lib/storage';
 import { GRIP_PATH, useReorder } from '../lib/useReorder';
-import { ACCESS_LABELS, GUARDED_LEVELS } from '../lib/access';
+import { PasscodeSettings } from '../components/PasscodeSettings';
 import { isRemoteEnabled } from '../lib/supabase';
 import { AccountsPanel } from '../components/AccountsPanel';
 import { SyncPanel } from '../components/SyncPanel';
 import type { ServiceCategory } from '../types';
 import { FloatingSaveButton, FloatingSaveSpacer } from '../components/FloatingSaveButton';
 import type { AvailabilitySlot, PhaseId, MemberPhaseRole, MemberPhaseRoles, RoleType, TeamMember, TeamMemberAvailability, PhaseTemplate, ListCategory, ExperienceLevel, AuctionAppSettings, TimeOffRequest, ChecklistTemplateSection, ChecklistTemplateItem, ChecklistAnchor, ChecklistOwner } from '../types';
-import { formatDateLabel, toISODate } from '../lib/dateUtils';
+import { formatDateLabel, shiftTimeRange, toISODate } from '../lib/dateUtils';
 import { ANCHOR_LABELS, CHECKLIST_OWNERS, DEFAULT_CHECKLIST_TEMPLATE } from '../lib/checklistData';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const DAYS: (keyof TeamMemberAvailability)[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-const DAY_SHORT: Record<keyof TeamMemberAvailability, string> = {
-  Mon: 'Mo', Tue: 'Tu', Wed: 'We', Thu: 'Th', Fri: 'Fr', Sat: 'Sa', Sun: 'Su',
+const DAY_NAMES: Record<keyof TeamMemberAvailability, string> = {
+  Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday',
+  Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday',
 };
 
-const SLOT_CYCLE: AvailabilitySlot[] = ['Full Day', 'AM', 'PM', 'Unavailable'];
-
-// Phase role grid
-const ALL_SELECTABLE_ROLES: RoleType[] = ['PM', 'Assist PM', 'Lead', 'PM/Lead', 'Specialist', 'Mover'];
-
-const PHASE_CONFIG: { id: PhaseId; label: string }[] = [
-  { id: 'phase-1',            label: 'Vis 1' },
-  { id: 'phase-2',            label: 'Vis 2' },
-  { id: 'phase-3',            label: 'Sort' },
-  { id: 'phase-4-1',          label: 'Pk AM' },
-  { id: 'phase-4-2',          label: 'Pk PM' },
-  { id: 'phase-5-1',          label: 'Mv AM' },
-  { id: 'phase-5-2',          label: 'Mv PM' },
-  { id: 'phase-6',            label: 'Clnout' },
-  { id: 'phase-lot-prep',     label: 'LotPrp' },
-  { id: 'phase-pickup-prep',  label: 'PkPrep' },
-  { id: 'phase-7',            label: 'Pickup' },
-];
-
-function roleAbbr(r: RoleType): string {
-  if (r === 'Assist PM') return 'APM';
-  if (r === 'PM/Lead') return 'P/L';
-  if (r === 'Specialist') return 'Spec';
-  if (r === 'Mover') return 'Mov';
-  return r; // PM, Lead
-}
-
-function phaseRoleCellDisplay(r: MemberPhaseRole): string {
-  if (r === 'N/A') return 'N/A';
-  if (r.length === 0) return 'N/A';
-  if (r.length === 1) return roleAbbr(r[0]);
-  return roleAbbr(r[0]) + '+' + (r.length - 1);
-}
-
-function phaseRoleCellColor(r: MemberPhaseRole): string {
-  if (r === 'N/A' || r.length === 0) return 'bg-ios-gray-200 text-ios-gray-400';
-  if (r.length > 1) return 'bg-teal-100 text-teal-800 border border-teal-300';
-  const single = r[0];
-  if (single === 'PM') return 'bg-teal-600 text-white';
-  if (single === 'Assist PM') return 'bg-purple-500 text-white';
-  if (single === 'Lead') return 'bg-sky-500 text-white';
-  if (single === 'PM/Lead') return 'bg-teal-400 text-white';
-  if (single === 'Specialist') return 'bg-green-500 text-white';
-  if (single === 'Mover') return 'bg-amber-500 text-white';
-  return 'bg-ios-gray-200 text-ios-gray-400';
-}
-
-function roleButtonColors(role: RoleType, selected: boolean): string {
-  if (!selected) return 'bg-white text-teal-700 border border-ios-gray-300';
-  if (role === 'PM') return 'bg-teal-600 text-white border-teal-600';
-  if (role === 'Assist PM') return 'bg-purple-500 text-white border-purple-500';
-  if (role === 'Lead') return 'bg-sky-500 text-white border-sky-500';
-  if (role === 'PM/Lead') return 'bg-teal-400 text-white border-teal-400';
-  if (role === 'Specialist') return 'bg-green-500 text-white border-green-500';
-  if (role === 'Mover') return 'bg-amber-500 text-white border-amber-500';
-  return 'bg-ios-gray-400 text-white border-ios-gray-400';
-}
-
-function slotLabel(s: AvailabilitySlot): string {
-  if (s === 'Full Day') return 'FD';
-  if (s === 'AM') return 'AM';
-  if (s === 'PM') return 'PM';
-  return '—';
-}
-
-function slotColors(s: AvailabilitySlot): string {
-  if (s === 'Full Day') return 'bg-teal-500 text-white';
-  if (s === 'AM') return 'bg-sky-400 text-white';
-  if (s === 'PM') return 'bg-amber-400 text-white';
-  return 'bg-ios-gray-200 text-ios-gray-400';
-}
-
-function nextSlot(current: AvailabilitySlot): AvailabilitySlot {
-  return SLOT_CYCLE[(SLOT_CYCLE.indexOf(current) + 1) % SLOT_CYCLE.length];
-}
+const AVAILABILITY_LABELS: Record<AvailabilitySlot, string> = {
+  'Full Day': 'Full Day', AM: 'Morning', PM: 'Afternoon', Unavailable: 'Unavailable',
+};
 
 // ─── Accordion Section ────────────────────────────────────────────────────────
 
@@ -210,20 +140,14 @@ interface MemberCardProps {
 function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps) {
   const [expanded, setExpanded] = useState(false);
 
-  function cycleDay(day: keyof TeamMemberAvailability) {
-    onChange({
-      ...member,
-      availability: { ...member.availability, [day]: nextSlot(member.availability[day]) },
-    });
-  }
-
   return (
     <div className="bg-ios-gray-50 rounded-xl border border-ios-gray-200 overflow-hidden">
       <div className="flex items-stretch">
         {dragHandle}
         <button
+          aria-expanded={expanded}
           onClick={() => setExpanded((e) => !e)}
-          className="flex-1 flex items-center justify-between pr-4 py-3 min-h-[52px]"
+          className="min-w-0 flex-1 flex items-center justify-between pr-4 py-3 min-h-[52px]"
         >
           <div className="flex items-center gap-3 min-w-0">
             <div
@@ -247,14 +171,17 @@ function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps)
       {expanded && (
         <div className="px-4 pb-4 space-y-4 border-t border-ios-gray-100">
           {/* Name + Priority */}
-          <div className="flex items-center gap-3 pt-3">
+          <div className="flex flex-col sm:flex-row gap-2 pt-3">
             <input
+              aria-label="Team member name"
               value={member.name}
               onChange={(e) => onChange({ ...member, name: e.target.value })}
-              className="flex-1 min-h-[44px] rounded-xl border border-ios-gray-300 px-3 py-2 text-base font-semibold text-teal-900 bg-white"
+              className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-ios-gray-300 px-3 py-2 text-base font-semibold text-teal-900 bg-white"
               placeholder="Name"
             />
             <button
+              aria-pressed={member.isPriority}
+              aria-label={`${member.name} priority scheduling`}
               onClick={() => onChange({ ...member, isPriority: !member.isPriority })}
               className={`px-3 py-2 rounded-xl text-sm font-semibold min-h-[44px] whitespace-nowrap transition-colors ${
                 member.isPriority
@@ -272,9 +199,10 @@ function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps)
               Weekly Hours
             </p>
             <div className="flex gap-3">
-              <div className="flex-1">
-                <label className="text-xs text-ios-gray-500 mb-1 block">Min</label>
+              <div className="flex-1 min-w-0">
+                <span className="text-xs text-ios-gray-500 mb-1 block">Min</span>
                 <input
+                  aria-label={`${member.name} minimum weekly hours`}
                   type="number"
                   inputMode="numeric"
                   min={0}
@@ -286,9 +214,10 @@ function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps)
                 />
               </div>
               <div className="flex items-end pb-2 text-ios-gray-400 font-light">—</div>
-              <div className="flex-1">
-                <label className="text-xs text-ios-gray-500 mb-1 block">Max</label>
+              <div className="flex-1 min-w-0">
+                <span className="text-xs text-ios-gray-500 mb-1 block">Max</span>
                 <input
+                  aria-label={`${member.name} maximum weekly hours`}
                   type="number"
                   inputMode="numeric"
                   min={0}
@@ -302,37 +231,31 @@ function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps)
             </div>
           </div>
 
-          {/* Daily availability grid */}
-          <div>
-            <p className="text-xs font-semibold text-ios-gray-600 uppercase tracking-wide mb-2">
-              Daily Availability — tap to cycle
-            </p>
-            <div className="flex gap-1">
-              {DAYS.map((day) => {
-                const slot = member.availability[day];
-                return (
-                  <button
-                    key={day}
-                    onClick={() => cycleDay(day)}
-                    className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl min-h-[52px] transition-colors ${slotColors(slot)}`}
+          <fieldset>
+            <legend className="text-xs font-semibold text-ios-gray-600 uppercase tracking-wide mb-2">
+              Daily Availability
+            </legend>
+            <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-x-5 gap-y-2">
+              {DAYS.map((day) => (
+                <label key={day} className="flex flex-wrap gap-1 items-center justify-between text-sm text-teal-900">
+                  {DAY_NAMES[day]}
+                  <select
+                    aria-label={`${member.name} ${DAY_NAMES[day]} availability`}
+                    value={member.availability[day]}
+                    onChange={(e) => onChange({
+                      ...member,
+                      availability: { ...member.availability, [day]: e.target.value as AvailabilitySlot },
+                    })}
+                    className="w-[134px] max-w-full min-h-[44px] rounded-lg border border-ios-gray-300 px-2 bg-white text-base font-medium"
                   >
-                    <span className="text-[9px] font-semibold opacity-70 leading-none">
-                      {DAY_SHORT[day]}
-                    </span>
-                    <span className="text-[11px] font-bold leading-none">{slotLabel(slot)}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex gap-3 mt-2 flex-wrap">
-              {SLOT_CYCLE.map((s) => (
-                <span key={s} className="flex items-center gap-1 text-[10px] text-ios-gray-500">
-                  <span className={`inline-block w-2 h-2 rounded-full ${slotColors(s).split(' ')[0]}`} />
-                  {s === 'Full Day' ? 'FD = Full Day' : s === 'Unavailable' ? '— = Off' : s}
-                </span>
+                    {AVAILABILITY_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>{AVAILABILITY_LABELS[slot]}</option>
+                    ))}
+                  </select>
+                </label>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           {/* Time Off */}
           <TimeOffSection member={member} onChange={onChange} />
@@ -411,7 +334,7 @@ function TimeOffSection({
                 <button
                   onClick={() => removePeriod(t.id)}
                   className="flex-shrink-0 w-7 h-7 flex items-center justify-center text-ios-gray-400 active:text-red-500 rounded-lg mt-0.5"
-                  aria-label="Remove time off"
+                  aria-label={`Remove ${member.name} time off from ${t.startDate} to ${t.endDate}`}
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
                     <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
@@ -440,6 +363,7 @@ function TimeOffSection({
                 </div>
                 <button
                   onClick={() => removePeriod(t.id)}
+                  aria-label={`Remove ${member.name} time off from ${t.startDate} to ${t.endDate}`}
                   className="flex-shrink-0 w-7 h-7 flex items-center justify-center text-ios-gray-300 active:text-red-500 rounded-lg mt-0.5"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -455,10 +379,11 @@ function TimeOffSection({
       {/* Add form */}
       {adding ? (
         <div className="bg-white rounded-xl border border-teal-200 p-3 space-y-2">
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <label className="text-[10px] font-semibold text-ios-gray-500 uppercase tracking-wide block mb-1">From</label>
+          <div className="grid sm:grid-cols-2 gap-2">
+            <div className="min-w-0">
+              <span className="text-xs font-semibold text-ios-gray-600 block mb-1">From</span>
               <input
+                aria-label={`${member.name} time off from`}
                 type="date"
                 value={startDate}
                 onChange={(e) => {
@@ -468,9 +393,10 @@ function TimeOffSection({
                 className="w-full min-h-[40px] rounded-xl border border-ios-gray-300 px-2 py-1.5 text-sm bg-white"
               />
             </div>
-            <div className="flex-1">
-              <label className="text-[10px] font-semibold text-ios-gray-500 uppercase tracking-wide block mb-1">To</label>
+            <div className="min-w-0">
+              <span className="text-xs font-semibold text-ios-gray-600 block mb-1">To</span>
               <input
+                aria-label={`${member.name} time off to`}
                 type="date"
                 value={endDate}
                 min={startDate || undefined}
@@ -482,6 +408,7 @@ function TimeOffSection({
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
+            aria-label={`${member.name} time off note`}
             placeholder="Note (optional)"
             className="w-full min-h-[36px] rounded-xl border border-ios-gray-300 px-3 py-1.5 text-sm bg-white"
           />
@@ -635,41 +562,27 @@ function MemberPhaseRolesCard({
 
   function toggleRole(phaseId: PhaseId, role: RoleType) {
     const current = member.phaseRoles[phaseId];
-    let next: MemberPhaseRole;
-    if (current === 'N/A') {
-      next = [role];
-    } else {
-      const arr = current;
-      const without = arr.filter((r) => r !== role);
-      next = arr.includes(role) ? (without.length === 0 ? 'N/A' : without) : [...arr, role];
-    }
+    const selected = Array.isArray(current) ? current : [];
+    const roles = selected.includes(role) ? selected.filter((r) => r !== role) : [...selected, role];
+    const next: MemberPhaseRole = roles.length ? roles : 'N/A';
     onChange({ ...member, phaseRoles: { ...member.phaseRoles, [phaseId]: next } });
   }
 
-  function setPhaseNA(phaseId: PhaseId) {
-    onChange({ ...member, phaseRoles: { ...member.phaseRoles, [phaseId]: 'N/A' } });
-  }
-
-  // Summary: list distinct active roles
-  const uniqueRoles = [...new Set(
-    PHASE_CONFIG.flatMap((p) => {
-      const r = member.phaseRoles[p.id];
-      return r === 'N/A' ? [] : r;
-    })
-  )];
-  const summary = uniqueRoles.length > 0 ? uniqueRoles.join(', ') : 'N/A all phases';
+  const uniqueRoles = new Set(Object.values(member.phaseRoles).flatMap((r) => Array.isArray(r) ? r : []));
+  const summary = uniqueRoles.size ? [...uniqueRoles].join(', ') : 'No roles assigned';
 
   return (
     <div className="bg-ios-gray-50 rounded-xl border border-ios-gray-200 overflow-hidden">
       <button
+        aria-expanded={expanded}
         onClick={() => { setExpanded((e) => !e); setActivePhaseId(null); }}
         className="w-full flex items-center justify-between px-4 py-3 min-h-[52px]"
       >
         <div className="flex items-center gap-3 min-w-0">
           <div className={`w-2 h-2 rounded-full flex-shrink-0 ${member.isPriority ? 'bg-teal-500' : 'bg-ios-gray-300'}`} />
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-teal-900 truncate">{member.name}</p>
-            <p className="text-[11px] text-ios-gray-500 truncate">{summary}</p>
+          <div className="min-w-0 text-left break-words">
+            <p className="text-sm font-semibold text-teal-900">{member.name}</p>
+            <p className="text-xs text-ios-gray-600">{summary}</p>
           </div>
         </div>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"
@@ -679,63 +592,58 @@ function MemberPhaseRolesCard({
       </button>
 
       {expanded && (
-        <div className="px-4 pb-4 pt-2 border-t border-ios-gray-100">
-          {/* Phase grid */}
-          {[PHASE_CONFIG.slice(0, 5), PHASE_CONFIG.slice(5)].map((row, rowIdx) => (
-            <div key={rowIdx} className={`flex gap-1 ${rowIdx === 1 ? 'mt-1' : ''}`}>
-              {row.map((phase) => {
-                const role = member.phaseRoles[phase.id];
-                const isActive = activePhaseId === phase.id;
-                return (
-                  <button
-                    key={phase.id}
-                    onClick={() => setActivePhaseId(isActive ? null : phase.id)}
-                    className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-2 rounded-xl min-h-[52px] transition-all
-                      ${phaseRoleCellColor(role)}
-                      ${isActive ? 'ring-2 ring-offset-1 ring-teal-500 scale-95' : ''}`}
-                  >
-                    <span className="text-[8px] font-semibold opacity-70 leading-none text-center">{phase.label}</span>
-                    <span className="text-[10px] font-bold leading-none">{phaseRoleCellDisplay(role)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-
-          {/* Inline role picker */}
-          {activePhaseId && (() => {
-            const current = member.phaseRoles[activePhaseId];
-            const activeLabel = PHASE_CONFIG.find(p => p.id === activePhaseId)?.label ?? '';
+        <div className="divide-y divide-ios-gray-200 border-t border-ios-gray-200">
+          {PHASE_TEMPLATES.map((phase) => {
+            const id = phase.id as PhaseId;
+            const current = member.phaseRoles[id];
+            const roles = Array.isArray(current) ? current : [];
+            const isActive = activePhaseId === id;
+            const selection = roles.length ? roles.join(', ') : 'No roles';
             return (
-              <div className="mt-2 p-3 bg-white rounded-xl border border-teal-200 space-y-2">
-                <p className="text-[10px] font-bold text-teal-600 uppercase tracking-wide">
-                  {activeLabel} — tap to toggle
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    onClick={() => setPhaseNA(activePhaseId)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors min-h-[34px] ${
-                      current === 'N/A' ? 'bg-ios-gray-500 text-white border-ios-gray-500' : 'bg-white text-ios-gray-500 border-ios-gray-300'
-                    }`}
-                  >
-                    N/A
-                  </button>
-                  {ALL_SELECTABLE_ROLES.map((role) => {
-                    const selected = current !== 'N/A' && current.includes(role);
-                    return (
-                      <button key={role} onClick={() => toggleRole(activePhaseId, role)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors min-h-[34px] ${roleButtonColors(role, selected)}`}>
-                        {role}
-                      </button>
-                    );
-                  })}
-                </div>
-                <button onClick={() => setActivePhaseId(null)} className="text-[10px] text-ios-gray-400 w-full text-center pt-0.5">
-                  Done
+              <div key={id} className={isActive ? 'bg-teal-50' : 'bg-white'}>
+                <button
+                  aria-expanded={isActive}
+                  aria-label={`${member.name}, ${phase.name}, ${selection}`}
+                  onClick={() => setActivePhaseId(isActive ? null : id)}
+                  className="w-full flex items-center justify-between gap-2 text-left text-sm min-h-[48px] px-3 py-2 lg:hover:bg-teal-50"
+                >
+                  <span className="grid sm:grid-cols-2 sm:items-center gap-0.5 sm:gap-4 flex-1">
+                    <span className="font-medium text-teal-900">{phase.name}</span>
+                    <span className={roles.length ? 'text-teal-700' : 'text-ios-gray-600'}>{selection}</span>
+                  </span>
+                  <span aria-hidden="true" className="text-teal-700 font-semibold">{isActive ? 'Done' : 'Edit'}</span>
                 </button>
+                {isActive && (
+                  <fieldset className="px-3 pb-3">
+                    <legend className="sr-only">{member.name} {phase.name} roles</legend>
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(132px,1fr))] gap-2">
+                      {ALL_ROLES.map((role) => (
+                        <label key={role} className={`flex items-center gap-2 px-2 min-h-[44px] text-sm font-medium cursor-pointer rounded-lg border ${roles.includes(role) ? 'bg-teal-100 border-teal-600 text-teal-900' : 'bg-white border-ios-gray-300 text-ios-gray-700'}`}>
+                          <input
+                            type="checkbox"
+                            aria-label={`${member.name} ${phase.name} ${role}`}
+                            checked={roles.includes(role)}
+                            onChange={() => toggleRole(id, role)}
+                            className="w-4 h-4 accent-teal-700"
+                          />
+                          {role}
+                        </label>
+                      ))}
+                    </div>
+                    {roles.length > 0 && (
+                      <button
+                        aria-label={`Clear ${member.name} roles for ${phase.name}`}
+                        onClick={() => onChange({ ...member, phaseRoles: { ...member.phaseRoles, [id]: 'N/A' } })}
+                        className="mt-1 min-h-[44px] text-sm text-teal-800 underline"
+                      >
+                        Clear roles
+                      </button>
+                    )}
+                  </fieldset>
+                )}
               </div>
             );
-          })()}
+          })}
         </div>
       )}
     </div>
@@ -1229,9 +1137,7 @@ export function TeamPage() {
 function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
   const { state, dispatch } = useApp();
 
-  const [members, setMembers] = useState<TeamMember[]>(
-    state.teamMembers.map((m) => ({ ...m, availability: { ...m.availability } }))
-  );
+  const [members, setMembers] = useState(state.teamMembers);
   const [lists, setLists] = useState<ListCategory[]>(state.lists.map(l => ({ ...l, items: [...l.items] })));
   const [phaseTemplates, setPhaseTemplates] = useState<PhaseTemplate[]>(
     state.phaseTemplates.map((t) => ({ ...t }))
@@ -1246,9 +1152,17 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
   const [newServiceCategory, setNewServiceCategory] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [openSections, setOpenSections] = useState<Set<string>>(() => new Set(teamOnly ? ['team'] : []));
-  // Both screens share list storage. Keep the other screen's latest values
-  // and skip untouched sections when an admin saves a draft.
+  // Skip untouched sections when an admin saves a draft.
   const baseline = useRef({ members, lists, phaseTemplates, auctionSettings, checklistTemplate, services });
+  // Never write an old roster over a newer copy received while editing.
+  useEffect(() => {
+    if (teamOnly && !isDirty) {
+      baseline.current.members = state.teamMembers;
+      setMembers(state.teamMembers);
+    }
+  }, [teamOnly, isDirty, state.teamMembers]);
+  const rosterChanged = teamOnly && isDirty && baseline.current.members !== state.teamMembers
+    && JSON.stringify(baseline.current.members) !== JSON.stringify(state.teamMembers);
   const [openGroups, setOpenGroups] = useState<Set<SettingsGroupKey>>(new Set());
   const [subOrder, setSubOrder] = useState<SettingsOrder>(() => loadSettingsOrder());
   const [rearranging, setRearranging] = useState(false);
@@ -1340,6 +1254,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
   }
 
   function deleteMember(index: number) {
+    if (!confirm(`Remove ${members[index].name} from the team? Review any shifts already assigned to them.`)) return;
     setMembers((prev) => prev.filter((_, i) => i !== index));
     setIsDirty(true);
   }
@@ -1410,7 +1325,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
   }
 
   function save() {
-    if (state.access.level !== 'admin') return;
+    if (state.access.level !== 'admin' || rosterChanged) return false;
     const before = baseline.current;
     if (teamOnly) {
       if (members !== before.members) dispatch({ type: 'UPDATE_TEAM_MEMBERS', members });
@@ -1420,13 +1335,23 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
       if (checklistTemplate !== before.checklistTemplate) dispatch({ type: 'UPDATE_CHECKLIST_TEMPLATE', checklistTemplate });
       if (services !== before.services) dispatch({ type: 'UPDATE_SERVICES', services });
     }
-    if (lists !== before.lists) {
+    if (!teamOnly && lists !== before.lists) {
       const changes = new Map(lists.filter((list, i) => list !== before.lists[i]).map((list) => [list.id, list]));
       dispatch({ type: 'UPDATE_LISTS', lists: state.lists.map((list) => changes.get(list.id) ?? list) });
     }
     baseline.current = { members, lists, phaseTemplates, auctionSettings, checklistTemplate, services };
     setIsDirty(false);
   }
+
+  useUnsavedChanges(isDirty, save);
+
+  const afternoonStart = shiftTimeRange('PM', 0, state.shiftTimes);
+  const slotLimits: Record<AvailabilitySlot, string> = {
+    'Full Day': 'Any shift that day',
+    AM: `Ends by ${afternoonStart}`,
+    PM: `Starts at or after ${afternoonStart}`,
+    Unavailable: 'No shifts that day',
+  };
 
   /*
    * Every panel on the page, keyed so a group can name the ones it holds.
@@ -1441,7 +1366,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
         <>
           <div className="px-4 py-3 space-y-2">
             <p className="text-xs text-ios-gray-500">
-              Tap a member to expand. Tap availability cells to cycle: Full Day → AM → PM → Off.
+              Choose a member to set weekly hours, daily availability and time off.
             </p>
             <DraggableMemberList
               members={members}
@@ -1469,7 +1394,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
         <>
           <div className="px-4 py-3 space-y-2">
             <p className="text-xs text-ios-gray-500">
-              Tap a member to expand. Tap a phase cell to pick which roles that person can fill in that phase.
+              Choose a member, then a phase. Select all roles they can fill. Leave all unchecked to exclude them from that phase.
             </p>
             <div className="space-y-2">
               {members.map((member, i) => (
@@ -1482,6 +1407,47 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
             </div>
           </div>
         </>
+      ),
+    },
+    'list:role': {
+      title: 'Role',
+      subtitle: 'Scheduling reference',
+      body: (
+        <div className="px-4 py-3 space-y-3 text-sm">
+          <p className="text-ios-gray-600">
+            These roles are fixed. Choose who qualifies for each shift in Phase Roles.
+          </p>
+          <dl className="divide-y divide-ios-gray-200">
+            <div className="grid grid-cols-[32%_1fr] gap-3 pb-2 text-xs text-ios-gray-600">
+              <dt>Shift role</dt><dd>Eligible phase roles</dd>
+            </div>
+            {ALL_ROLES.map((role) => (
+              <div key={role} className="grid grid-cols-[32%_1fr] gap-3 py-2 text-teal-900">
+                <dt className="font-semibold">{role}</dt>
+                <dd>{[...new Set([role, ...getRoleQualifiers(role)])].join(', ')}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ),
+    },
+    'list:availability-block': {
+      title: 'Availability Block',
+      subtitle: 'Scheduling reference',
+      body: (
+        <div className="px-4 py-3 space-y-3 text-sm">
+          <p className="text-ios-gray-600">
+            Set availability in Team Members. The afternoon start in Settings determines the cutoff.
+          </p>
+          <dl className="divide-y divide-ios-gray-200">
+            {AVAILABILITY_SLOTS.map((slot) => (
+              <div key={slot} className="grid grid-cols-[42%_1fr] gap-2 py-2 text-teal-900">
+                <dt className="font-semibold">{AVAILABILITY_LABELS[slot]}</dt>
+                <dd>{slotLimits[slot]}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       ),
     },
     teamExperience: {
@@ -1539,7 +1505,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
                 <p className="text-sm text-ios-gray-400 text-center py-4">Add team members in the Team section first.</p>
               )}
             </div>
-            <div className="flex gap-4 pt-1">
+            <div className="flex flex-wrap gap-2 pt-1">
               {[
                 { level: 'High', color: 'bg-green-100 text-green-800', mult: '0.85×' },
                 { level: 'Average', color: 'bg-ios-gray-100 text-ios-gray-700', mult: '1.00×' },
@@ -1766,42 +1732,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
   if (!isRemoteEnabled) SUBS.passcodes = {
     title: 'Passcodes',
     subtitle: 'What someone types to step up a level',
-    body: (
-      <div className="px-4 py-3 space-y-3">
-        <p className="text-xs text-ios-gray-500">
-          Team Member needs no passcode — dropping down is always allowed, so a device can be handed
-          over in one tap. These guard the way back up.
-        </p>
-        {GUARDED_LEVELS.map((guarded) => (
-          <div key={guarded}>
-            <label className="block text-xs font-semibold text-teal-800 mb-1" htmlFor={`pass-${guarded}`}>
-              {ACCESS_LABELS[guarded]}
-            </label>
-            <input
-              id={`pass-${guarded}`}
-              value={state.access.passcodes[guarded]}
-              onChange={(e) =>
-                dispatch({
-                  type: 'SET_ACCESS',
-                  access: {
-                    ...state.access,
-                    passcodes: { ...state.access.passcodes, [guarded]: e.target.value },
-                  },
-                })
-              }
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 bg-white px-3 text-base text-teal-900"
-            />
-          </div>
-        ))}
-        <p className="text-[11px] text-ios-gray-500 leading-snug">
-          Shown in the clear because whoever can read this page already has admin on this device.
-          Saved as you type.
-        </p>
-      </div>
-    ),
+    body: <PasscodeSettings />,
   };
 
   const serviceOrder = useReorder(
@@ -1888,6 +1819,8 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
   };
 
   lists.forEach((list, listIdx) => {
+    // Preserve old stored lists without presenting them as editable scheduler rules.
+    if (list.id === 'role' || list.id === 'availability-block') return;
     const onChange = (updated: ListCategory) => updateList(listIdx, updated);
     SUBS[`list:${list.id}`] = {
       title: SUB_LABELS[`list:${list.id}`] ?? list.name,
@@ -1923,7 +1856,8 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
           {isDirty ? (
             <button
               onClick={save}
-              className="bg-teal-600 text-white px-4 py-1.5 rounded-xl text-sm font-semibold min-h-[36px]"
+              disabled={rosterChanged}
+              className="bg-teal-700 text-white px-4 py-1.5 rounded-xl text-sm font-semibold min-h-[44px] disabled:opacity-50"
             >
               Save
             </button>
@@ -1932,6 +1866,19 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
           )}
         </div>
       </div>
+      {rosterChanged && (
+        <div role="alert" className="px-4 py-3 text-sm bg-amber-50 text-amber-900">
+          The team changed while you were editing. Save is paused to protect those changes. Note your edits before reloading.
+          <button
+            onClick={() => {
+              if (confirm('Discard your edits and load the latest team?')) setIsDirty(false);
+            }}
+            className="block py-2 font-semibold underline"
+          >
+            Discard edits and reload
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
 
@@ -1969,7 +1916,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
         })}
 
         {/* Bottom save bar */}
-        {isDirty && (
+        {isDirty && !rosterChanged && (
           <button
             onClick={save}
             className="w-full bg-teal-600 text-white py-4 rounded-2xl font-bold text-base min-h-[56px]"
@@ -1979,10 +1926,10 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
         )}
 
         <div className="h-4" />
-        {isDirty && <FloatingSaveSpacer />}
+        {isDirty && !teamOnly && <FloatingSaveSpacer />}
       </div>
 
-      {isDirty && <FloatingSaveButton onSave={save} />}
+      {isDirty && !teamOnly && <FloatingSaveButton onSave={save} />}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { parseCsv, toCsv } from './csv';
-import { emptyContactDetails } from './contacts';
+import { contactSummary, emptyContactDetails } from './contacts';
 import type { ContactDetails, CrmContact } from '../types';
 
 /**
@@ -81,7 +81,7 @@ export function contactsToVcf(contacts: CrmContact[]): Blob {
 
 export interface ImportedContact extends ContactDetails {
   id: string;
-  /** An existing entry this looks like, so the review can offer to skip it. */
+  /** ID of a saved entry or earlier file row that looks like this one. */
   duplicateOf: string | null;
 }
 
@@ -327,20 +327,54 @@ export function parseVcf(text: string): ContactImportResult {
   return { contacts, warnings };
 }
 
-/**
- * Which imported rows look like entries already in the book.
- *
- * Matched on e-mail where there is one, since that is the field people get
- * right, and otherwise on company and name together. Flagged rather than
- * dropped: only the person importing knows whether two firms with the same
- * name are the same firm.
- */
-export function markDuplicates(rows: ImportedContact[], existing: CrmContact[]): ImportedContact[] {
-  const key = (c: ContactDetails) =>
-    c.email.trim().toLowerCase() ||
-    `${c.company.trim().toLowerCase()}|${c.name.trim().toLowerCase()}`;
-  const index = new Map(existing.map((c) => [key(c), c.id]));
-  return rows.map((row) => ({ ...row, duplicateOf: index.get(key(row)) ?? null }));
+interface DuplicateMatch {
+  id: string;
+  source: 'CRM' | 'file';
+  label: string;
+  field: 'email' | 'phone' | 'name and company' | 'company' | 'name';
+}
+
+type ReviewedContact = ImportedContact & { match: DuplicateMatch | undefined };
+
+function matchKeys(c: ContactDetails): [DuplicateMatch['field'], string][] {
+  const clean = (s: string) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const keys: [DuplicateMatch['field'], string][] = [];
+  const email = clean(c.email);
+  if (email) keys.push(['email', email]);
+  for (const phone of [c.workPhone, c.cellPhone]) {
+    // A shared office number may have different extensions. Flag it for review.
+    const digits = (phone || '').split(/(?:ext\.?|x|#)\s*\d/i)[0].replace(/\D/g, '');
+    if (digits.length >= 7) keys.push(['phone', digits.replace(/^1(?=\d{10}$)/, '')]);
+  }
+  const name = clean(c.name);
+  const company = clean(c.company);
+  if (company && name) keys.push(['name and company', JSON.stringify([company, name])]);
+  else if (company) keys.push(['company', company]);
+  else if (name) keys.push(['name', name]);
+  return keys;
+}
+
+// Keep the first match for each key. This leaves the first occurrence in a new
+// file selected, and lets the importer inspect and opt into every later match.
+export function markDuplicates(rows: ImportedContact[], existing: CrmContact[]): ReviewedContact[] {
+  const index = new Map<string, DuplicateMatch>();
+  function check(contact: ContactDetails & { id: string }, source: DuplicateMatch['source']) {
+    let match: DuplicateMatch | undefined;
+    for (const [field, value] of matchKeys(contact)) {
+      const key = `${field}:${value}`;
+      const prior = index.get(key);
+      if (!prior) index.set(key, { field, source, id: contact.id, label: contactSummary(contact) });
+      else if (prior.id !== contact.id && (!match || (prior.source === 'CRM' && match.source === 'file'))) {
+        match = prior;
+      }
+    }
+    return match;
+  }
+  existing.forEach((contact) => check(contact, 'CRM'));
+  return rows.map((row) => {
+    const match = check(row, 'file');
+    return { ...row, duplicateOf: match?.id ?? null, match };
+  });
 }
 
 export function parseContactFile(name: string, text: string): ContactImportResult {

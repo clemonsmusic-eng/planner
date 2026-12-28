@@ -3,8 +3,8 @@ import type { PhaseTemplate, Project, RoleType, ShiftTimeSettings, TeamMember } 
 import type { NewShift } from '../store/AppContext';
 import { toISODate } from '../lib/dateUtils';
 import { autoAssignCrew } from '../lib/crewMatching';
+import { ALL_ROLES } from '../lib/data';
 
-const ROLE_OPTIONS: RoleType[] = ['PM', 'Assist PM', 'Lead', 'PM/Lead', 'Specialist', 'Mover'];
 const SHIFT_OPTIONS: NewShift['shift'][] = ['AM', 'PM', 'Full Day'];
 
 const CUSTOM_PHASE = '__custom__';
@@ -220,11 +220,12 @@ export function AddShiftSheet({
                 <div key={i} className="flex items-center gap-2">
                   <div className="flex-1 min-w-0 space-y-1.5">
                   <select
+                    aria-label={`Crew role ${i + 1}`}
                     value={role}
                     onChange={(e) => setRoleAt(i, e.target.value as RoleType)}
                     className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 px-3 text-base bg-white appearance-none"
                   >
-                    {ROLE_OPTIONS.map((r) => (
+                    {ALL_ROLES.map((r) => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </select>

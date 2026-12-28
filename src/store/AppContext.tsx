@@ -1,6 +1,9 @@
 import React, {
   createContext,
   useContext,
+  useCallback,
+  useLayoutEffect,
+  useRef,
   useReducer,
   useEffect,
   useMemo,
@@ -291,7 +294,11 @@ const initialState: AppState = {
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
+type SaveDraft = () => void | boolean;
+
 interface AppContextValue {
+  registerDraft: (save: SaveDraft | null) => void;
+  confirmLeave: (leave: () => void) => void;
   state: AppState;
   dispatch: React.Dispatch<Action>;
   activeProject: Project | null;
@@ -312,6 +319,31 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const { ceiling, session } = useAuth();
+  const draft = useRef<SaveDraft | null>(null);
+  const registerDraft = useCallback((save: SaveDraft | null) => { draft.current = save; }, []);
+  // A menu click can select a project and change tabs together. Hold both
+  // actions so choosing Keep editing leaves the whole selection untouched.
+  const [pending, setPending] = useState<Array<() => void>>([]);
+  const confirmLeave = useCallback((leave: () => void) => {
+    if (draft.current) setPending((prior) => [...prior, leave]);
+    else leave();
+  }, []);
+  const guardedDispatch = useCallback((action: Action) => {
+    if (draft.current && (
+      (action.type === 'SET_ACTIVE_TAB' && action.tab !== state.activeTab) ||
+      (action.type === 'SET_ACCESS' && !canOpenPage(action.access.level, state.activeTab)) ||
+      action.type === 'CREATE_PROJECT' || action.type === 'SET_ACTIVE_PROJECT' ||
+      action.type === 'SET_PROJECT_LIST_FILTER'
+    )) {
+      confirmLeave(() => dispatch(action));
+    } else dispatch(action);
+  }, [confirmLeave, state.activeTab]);
+
+  function resolveLeave(choice: 'save' | 'discard' | 'stay') {
+    setPending([]);
+    if (choice === 'stay' || (choice === 'save' && draft.current?.() === false)) return;
+    pending.forEach((leave) => leave());
+  }
 
   /** Everything local storage holds, as app state. */
   function readStored() {
@@ -501,13 +533,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider
       value={{
-        state: guarded, dispatch, activeProject, generateAndSaveSchedule,
+        state: guarded, dispatch: guardedDispatch, confirmLeave, registerDraft, activeProject, generateAndSaveSchedule,
         toggleChecklistItem, setChecklistDueDate, setChecklistNote,
         addChecklistItem, removeChecklistItem, restoreChecklistItems, resetChecklistProgress,
         updateDocuments, setShiftNote,
       }}
     >
       {children}
+      {pending.length > 0 && <LeaveDialog page={state.activeTab} onChoose={resolveLeave} />}
       {review && <ScheduleReview preview={review.prepared.preview} onFinish={finishReview} />}
     </AppContext.Provider>
   );
@@ -517,4 +550,50 @@ export function useApp(): AppContextValue {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error('useApp must be used within AppProvider');
   return ctx;
+}
+
+export function useUnsavedChanges(dirty: boolean, save: SaveDraft) {
+  const { registerDraft } = useApp();
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    registerDraft(save);
+    return () => registerDraft(null);
+  }, [dirty, registerDraft, save]);
+  useBeforeUnload(dirty);
+}
+
+export function useBeforeUnload(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+}
+
+function LeaveDialog({ page, onChoose }: {
+  page: TabName;
+  onChoose: (choice: 'save' | 'discard' | 'stay') => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-labelledby="leave-title" onCancel={(e) => { e.preventDefault(); onChoose('stay'); }}
+      className="rounded-2xl p-5 w-[94vw] max-w-md shadow-xl text-teal-900 backdrop:bg-black/40">
+      <h2 id="leave-title" className="font-semibold text-xl">Save changes to {page === 'team' ? 'Team' : 'Settings'}?</h2>
+      <p className="mt-2 text-sm text-ios-gray-600">Leaving without saving will discard your edits.</p>
+      <div className="mt-5 flex flex-wrap gap-2 text-sm font-semibold">
+        <button className="rounded-xl min-h-[44px] px-3 bg-ios-gray-100" onClick={() => onChoose('stay')}>Keep editing</button>
+        <button className="rounded-xl min-h-[44px] px-3 text-red-700" onClick={() => onChoose('discard')}>Discard</button>
+        <button className="flex-1 min-w-[80px] rounded-xl min-h-[44px] px-4 bg-teal-700 text-white" onClick={() => onChoose('save')}>Save</button>
+      </div>
+    </dialog>
+  );
 }

@@ -1,19 +1,10 @@
 import type { TabName } from '../types';
 
 /**
- * Who can do what.
- *
- * Three levels, chosen on the device and remembered there. Everyone starts at
- * Team Member and steps up with the passcode for the level they want, so a
- * device that is simply picked up is the most limited one in the building.
- *
- * Be clear about what this is: the app has no login and its data lives in this
- * browser's local storage, so a level is a working mode, not a security
- * boundary. What it does buy is that a crew phone left signed in cannot wander
- * into Settings and rewrite the phase templates, or edit a plan that has been
- * agreed.
+ * Device levels control which tools are visible. With accounts, server policies
+ * independently authorize writes. Standalone installs use local passcodes for
+ * handoffs on shared devices. Local data remains accessible to the device owner.
  */
-
 export type AccessLevel = 'admin' | 'pm' | 'team';
 
 export const ACCESS_LEVELS: { level: AccessLevel; label: string; blurb: string }[] = [
@@ -84,10 +75,11 @@ const HIDDEN_TABS: Record<AccessLevel, TabName[]> = {
   admin: [],
   // The contact book is the business's, not a job's — it outlives any project
   // and is edited far less often than it is read, so it stays with an admin.
-  pm: ['settings', 'supplies', 'crm', 'completed'],
+  pm: ['team', 'settings', 'supplies', 'crm', 'completed'],
   // A Team Member gets the calendar, the schedule and the plan, and nothing
   // else — the level was defined by what it can see, not by what it can edit.
   team: [
+    'team',
     'settings',
     'inputs',
     'projects',
@@ -124,7 +116,8 @@ export const GUARDED_LEVELS: GuardedLevel[] = ['pm', 'admin'];
 
 export type Passcodes = Record<GuardedLevel, string>;
 
-export const DEFAULT_PASSCODES: Passcodes = { pm: 'STHRPM', admin: 'STHRAdmin' };
+// Blank means unconfigured. It can never unlock a level.
+export const DEFAULT_PASSCODES: Passcodes = { pm: '', admin: '' };
 
 /** How much a level can reach, for deciding whether a switch is a step up. */
 export const RANK: Record<AccessLevel, number> = { team: 0, pm: 1, admin: 2 };

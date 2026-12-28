@@ -8,13 +8,13 @@ const bundle = await build({
       export * from './src/lib/staffing';
       export * from './src/lib/crewMatching';
       export { generateSchedule } from './src/lib/scheduling';
-      export { PHASE_TEMPLATES } from './src/lib/data';
+      export { PHASE_TEMPLATES, ALL_ROLES, AVAILABILITY_SLOTS, DEFAULT_LISTS } from './src/lib/data';
     `,
     resolveDir: process.cwd(),
   },
   bundle: true, format: 'esm', platform: 'node', write: false,
 });
-const { generateSchedule, PHASE_TEMPLATES, staffingSummary, buildExternalBookings,
+const { generateSchedule, PHASE_TEMPLATES, ALL_ROLES, AVAILABILITY_SLOTS, DEFAULT_LISTS, staffingSummary, buildExternalBookings,
   reviewStaffing, scheduleTotals, autoAssignCrew, crewOptions } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text + '\n//# sourceURL=staffing.mjs').toString('base64'));
 
@@ -130,4 +130,27 @@ test('Add Shift matches scarce roles before general roles and checks other booki
     teamMembers: [pm, specialist], projects: [], hours: 2 };
   assert.deepEqual(autoAssignCrew(form).assigned.map((m) => m.id), ['sp', 'pm']);
   assert.deepEqual(autoAssignCrew({ ...form, projects: [project('other', [entry('booked')])] }).unfilled, ['PM']);
+});
+
+test('Team role and availability selections agree in Add Shift and generation', () => {
+  assert.deepEqual(DEFAULT_LISTS.find(l => l.id === 'role').items, ALL_ROLES);
+  assert.deepEqual(DEFAULT_LISTS.find(l => l.id === 'availability-block').items, AVAILABILITY_SLOTS);
+  const phaseId = 'phase-1';
+  for (const role of ALL_ROLES) {
+    const worker = member('worker', role);
+    assert.equal(crewOptions(entry('check', { role }), [worker], undefined, {}).length, 1);
+  }
+  for (const availability of AVAILABILITY_SLOTS) {
+    const worker = member('worker', 'Specialist', availability);
+    worker.phaseRoles[phaseId] = ['Specialist', 'PM'];
+    const teamMembers = [worker, specialist];
+    const shift = 'AM';
+    const expected = availability === 'AM' || availability === 'Full Day' ? worker.id : null;
+    const assigned = autoAssignCrew({ date, phaseId, shift, hours: 2, roles: ['PM', 'Specialist'], teamMembers, projects: [] });
+    assert.equal(assigned.assigned[0]?.id ?? null, expected);
+    const generated = generate(teamMembers, { dateOverrides: [{ date, shift }] });
+    assert.equal(generated.days[0].entries.find(e => e.role === 'PM').assignedMember, expected);
+    worker.phaseRoles[phaseId] = 'N/A';
+    assert.equal(crewOptions(entry('check'), [worker], undefined, {}).length, 0);
+  }
 });

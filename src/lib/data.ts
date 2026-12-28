@@ -1,4 +1,4 @@
-import type { TeamMember, PhaseTemplate, RoleType, MemberPhaseRoles, ListCategory } from '../types';
+import type { AvailabilitySlot, TeamMember, PhaseTemplate, RoleType, MemberPhaseRoles, ListCategory } from '../types';
 
 // Default phase roles for a standard specialist
 const SPECIALIST_PHASES: MemberPhaseRoles = {
@@ -308,16 +308,21 @@ export function getDensityMultiplier(density: DensityLevel): number {
 // 'shift-type-hours' uses "ShiftName=hours"; the rest are plain dropdown values.
 // Crew sizes are not listed here — every phase starts from its template team size
 // and is adjusted per shift on the Schedule tab.
+// The scheduler implements fixed qualifications and time windows. Team and the
+// shift editor use these choices directly, independent of legacy list edits.
+export const ALL_ROLES: RoleType[] = ['PM', 'Assist PM', 'Lead', 'PM/Lead', 'Specialist', 'Mover'];
+export const AVAILABILITY_SLOTS: AvailabilitySlot[] = ['Full Day', 'AM', 'PM', 'Unavailable'];
+
 export const DEFAULT_LISTS: ListCategory[] = [
   { id: 'move-types',          name: 'Move Types',          items: ['Full Move', 'Long Distance Move', 'Inbound', 'Emergency Move', 'Downsize Only', 'Cleanout', 'Pack Only'] },
   { id: 'flexibility',         name: 'Flexibility',         items: ['None', 'Low', 'Medium', 'High'] },
   { id: 'shift-type',          name: 'Shift Type',          items: ['AM', 'PM', 'Full Day'] },
-  { id: 'role',                name: 'Role',                items: ['PM', 'Assist PM', 'Lead', 'PM/Lead', 'Specialist', 'Mover'] },
+  { id: 'role',                name: 'Role',                items: [...ALL_ROLES] },
   { id: 'phase',               name: 'Phase',               items: ['First Visit: Planning', 'Second Visit: Initial Sort & Pack', 'Sort and Pack', 'AM Final Pack & Pre-Move', 'PM Final Pack & Pre-Move', 'AM Move Day', 'PM Move Day', 'Cleanout', 'Pickup Day'] },
   { id: 'priority',            name: 'Priority',            items: ['Urgent', 'High', 'Medium', 'Low'] },
   // Who a CRM entry is. Drives the Contact Type dropdown on the CRM page.
   { id: 'crm-contact-type',    name: 'CRM Contact Type',    items: ['Community', 'Community Sales', 'Community Main', 'Community ED', 'Sales Coordinator', 'Move-In Coordinator', 'Facilities Manager', 'Mover', 'Disposal/Removal', 'Specialized Services'] },
-  { id: 'availability-block',  name: 'Availability Block',  items: ['Full Day', 'AM', 'PM', 'Unavailable'] },
+  { id: 'availability-block',  name: 'Availability Block',  items: [...AVAILABILITY_SLOTS] },
   // Shift Type Hours: "ShiftName=hours" — used as sort-phase hour default per person
   { id: 'shift-type-hours',    name: 'Shift Type Hours',    items: ['AM=4', 'PM=4', 'Full Day=8'] },
   // Rooms and dispositions offered on the Project Inventory's origination and
@@ -358,8 +363,6 @@ export const MOVE_TYPES: string[] = [
 ];
 
 // ─── Role helpers ─────────────────────────────────────────────────────────────
-export const ALL_ROLES: RoleType[] = ['PM', 'Lead', 'PM/Lead', 'Specialist', 'Assist PM', 'Mover'];
-
 // Roles that qualify for each phase role slot
 export function getRoleQualifiers(role: RoleType): RoleType[] {
   switch (role) {
