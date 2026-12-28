@@ -8,9 +8,11 @@ const mocks = {
   '../storage': 'export const observeSaves = fn => env.save = fn, loadProjects = () => env.local',
   '../fileStore': 'export const sweepFiles = async () => ({ outstanding: 0 }), countOutstanding = () => 0',
   './entities': `
-    const project = { key:'projects', label:'Projects', table:'projects', version:r=>r.updated_at,
+    const project = { key:'projects', label:'Projects', table:'projects', version:true,
       load:()=>env.local, id:r=>r.id, toRow:r=>r, fromRow:r=>r, applyLocal:rows=>env.local=rows };
-    export const ENTITIES = [project], entityByKey = new Map([['projects',project]])`,
+    const team = { ...project, key:'teamMembers', table:'team_members', label:'Team',
+      load:()=>env.roster, fromRow:({updated_at,...row})=>row, applyLocal:rows=>env.roster=rows };
+    export const ENTITIES = [project,team], entityByKey = new Map(ENTITIES.map(entity=>[entity.key,entity]))`,
 };
 const bundle = await build({
   stdin: { contents: `
@@ -19,6 +21,7 @@ const bundle = await build({
     export * from './src/lib/supplies';
     export * from './src/lib/projectBackup';
     export * from './src/lib/sync/errors';
+    export * from './src/lib/teamComparison';
   `, resolveDir: process.cwd() },
   bundle: true, format: 'cjs', write: false,
   plugins: [{ name: 'fixtures', setup(b) {
@@ -27,11 +30,35 @@ const bundle = await build({
   }}],
 });
 
-async function fixture(Clock = Date) {
+function rosterQuery(env) {
+  return {
+    eq(key,value) { if (key==='updated_at') this.version=value; return this; },
+    update(row) { this.row=row; return this; },
+    async order() {
+      const data=[{...env.serverMember}];
+      env.reads++;
+      await env.blockRead?.();
+      return {data};
+    },
+    async maybeSingle() {return {data:env.serverMember};},
+    select() {
+      if (!this.row) return this;
+      if (env.offline) return {error:new Error('Failed to fetch')};
+      if (this.version!==env.serverMember.updated_at) return {data:[]};
+      env.serverMember={...this.row,updated_at:'new'+(++env.writes)};
+      env.onWrite?.();
+      return {data:[env.serverMember]};
+    },
+  };
+}
+
+async function fixture(Clock = Date, joined = true) {
   const storage = new Map([['st-planner-sync-adopted','yes']]);
-  const env = { local: [], remote: new Map(), alerts: 0 };
+  if (!joined) storage.clear();
+  const env = { local: [], remote: new Map(), alerts: 0, roster:[], reads:0, writes:0,
+    serverMember:{id:'m',name:'Original',updated_at:'v1'} };
   const channel = { on(){}, subscribe(){}, unsubscribe(){} };
-  const db = { channel:()=>channel, from:()=>({
+  const db = { channel:()=>channel, from:table=>table==='team_members'?rosterQuery(env):({
     select:()=>({
       trigger:env.duringDownload?.(), data:[...env.remote.values()], error:env.readError, count:null,
       eq:()=>({maybeSingle:()=>({data:null})}),
@@ -57,6 +84,7 @@ async function fixture(Clock = Date) {
   const api = module.exports;
   await api.start();
   env.edit = (...items)=>{ env.local = items; env.save('projects',items); };
+  env.team=name=>{env.roster=[{id:'m',name}];env.save('teamMembers',env.roster);};
   return {api, env};
 }
 
@@ -155,4 +183,87 @@ test('evening draws use the local calendar date',async()=>{
     if (tz === undefined) delete process.env.TZ;
     else process.env.TZ = tz;
   }
+});
+
+const settle = () => new Promise(resolve=>setImmediate(resolve));
+
+test('Team saves immediately without debounce, including edits made while uploading', async()=>{
+  const {api,env}=await fixture();
+  env.onWrite=()=>{env.onWrite=null;env.team('Second');};
+  env.team('First');
+  assert.equal(api.getSyncState().teamStatus,'waiting');
+  await settle();
+  assert.equal(env.serverMember.name,'Second');
+  assert.equal(env.writes,2);
+  assert.equal(api.readOutbox().length,0);
+  assert.equal(api.getSyncState().teamStatus,'confirmed');
+});
+
+test('a project conflict holds the project but permits a roster refresh', async()=>{
+  const {api,env}=await fixture();
+  api.setBaseline('projects','a','old');
+  env.edit({id:'a',name:'Keep this local copy'});
+  env.serverMember.name='Newer';
+  await api.sync();
+  assert.equal(api.getSyncState().phase,'conflict');
+  assert.equal(env.roster[0].name,'Newer');
+  env.serverMember.name='Latest';
+  await api.refreshTeam();
+  assert.equal(env.roster[0].name,'Latest');
+  assert.equal(env.local[0].name,'Keep this local copy');
+  assert.equal(api.readOutbox()[0].id,'a');
+});
+
+test('a concurrent Team change cannot be overwritten with an unreviewed version', async()=>{
+  const {api,env}=await fixture();
+  env.serverMember={id:'m',name:'Elsewhere',updated_at:'v2'};
+  env.team('Here');
+  await settle();
+  const clash=api.getSyncState().conflicts[0];
+  assert.equal(api.getSyncState().teamStatus,'conflict');
+  assert.equal(clash.theirs.name,'Elsewhere');
+  env.serverMember={id:'m',name:'Third edit',updated_at:'v3'};
+  await api.resolveKeepMine(clash);
+  assert.equal(env.serverMember.name,'Third edit');
+  assert.equal(env.roster[0].name,'Here');
+  await api.resolveTakeTheirs(api.getSyncState().conflicts[0]);
+  assert.equal(env.roster[0].name,'Third edit');
+  assert.equal(api.readOutbox().length,0);
+});
+
+test('a stale roster read cannot replace a later offline edit, and retry sends it', async()=>{
+  const {api,env}=await fixture();
+  let release;
+  env.blockRead=()=>new Promise(resolve=>{release=resolve;});
+  const pull=api.refreshTeam();
+  env.offline=true;
+  env.team('Waiting');
+  release();
+  await pull;
+  await settle();
+  assert.equal(api.getSyncState().teamStatus,'failed');
+  assert.equal(env.roster[0].name,'Waiting');
+  assert.equal(api.readOutbox().length,1);
+  env.blockRead=null;
+  env.offline=false;
+  await api.refreshTeam();
+  assert.equal(env.serverMember.name,'Waiting');
+  assert.equal(api.readOutbox().length,0);
+});
+
+test('an unjoined device cannot silently upload, and selected recovery fields are isolated', async()=>{
+  const {api,env}=await fixture(Date,false);
+  env.team('Local only');
+  await api.refreshTeam();
+  assert.equal(api.getSyncState().phase,'unlinked');
+  assert.equal(env.reads+env.writes,0);
+  const shared={id:'a',name:'Original',availability:{Mon:'AM',Tue:'PM'},phaseRoles:{}};
+  const local={...shared,name:'Other',availability:{Mon:'PM',Tue:'Unavailable'}};
+  const differences=api.teamDifferences(local,shared);
+  const merged={...shared};
+  differences.find(change=>change.key==='day-Mon').apply(merged);
+  assert.equal(merged.availability.Mon,'PM');
+  assert.equal(merged.availability.Tue,'PM');
+  assert.equal(merged.name,'Original');
+  assert.equal(shared.availability.Mon,'AM');
 });

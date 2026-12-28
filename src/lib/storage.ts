@@ -78,6 +78,8 @@ export function saveProjectsLocal(projects: Project[]): void {
 
 // ─── Team Members ─────────────────────────────────────────────────────────────
 
+export const hasLocalRoster = () => plannerStorage.getItem(STORAGE_KEY_TEAM) !== null;
+
 export function loadTeamMembers(): TeamMember[] {
   try {
     const raw = plannerStorage.getItem(STORAGE_KEY_TEAM);

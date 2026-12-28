@@ -1,3 +1,5 @@
+import { teamDifferences } from '../lib/teamComparison';
+import type { TeamMember } from '../types';
 import { ProjectBackup } from './ProjectBackup';
 import { useEffect, useState } from 'react';
 import { useSync, syncSummary } from '../lib/sync/useSync';
@@ -165,6 +167,8 @@ export function SyncPanel() {
 function ConflictRow({ conflict }: { conflict: Conflict }) {
   const [busy, setBusy] = useState(false);
   const gone = conflict.theirs === null;
+  const differences = conflict.entity === 'teamMembers' && conflict.theirs && conflict.mine
+    ? teamDifferences(conflict.mine as TeamMember, conflict.theirs as TeamMember) : [];
 
   async function choose(keepMine: boolean) {
     setBusy(true);
@@ -184,6 +188,13 @@ function ConflictRow({ conflict }: { conflict: Conflict }) {
           {gone ? 'Deleted by someone else' : conflict.describe.theirs}
         </p>
       </div>
+      {differences.map((change) => (
+        <div key={change.key} className="text-sm break-words py-1.5 border-t border-red-100">
+          <p className="font-semibold">{change.label}</p>
+          <p>This device · {change.local}</p>
+          <p>Shared · {change.shared}</p>
+        </div>
+      ))}
       <div className="flex gap-2 mt-2.5">
         <button
           onClick={() => void choose(true)}

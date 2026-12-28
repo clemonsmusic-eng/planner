@@ -27,12 +27,8 @@ export interface Entity<T = unknown> {
   fromRow: (row: Record<string, any>) => T;
   /** Whether the table carries a sort_order column to read the list back in. */
   ordered?: boolean;
-  /**
-   * A version to compare against the server before overwriting it. Only
-   * projects carry one; reference data is edited by admins in Settings, where
-   * two people racing is not the failure worth building for.
-   */
-  version?: (item: T) => string | undefined;
+  /** Require an exact updated_at match when a server baseline exists. */
+  version?: boolean;
 }
 
 /** Order is carried by a column, since json arrays are what the app reorders. */
@@ -47,7 +43,7 @@ const projects: Entity<Project> = {
   load: store.loadProjects,
   applyLocal: store.saveProjectsLocal,
   id: (p) => p.id,
-  version: (p) => p.updatedAt,
+  version: true,
   toRow: (p) => ({
     id: p.id,
     inputs: p.inputs,
@@ -70,10 +66,11 @@ const projects: Entity<Project> = {
 
 // ─── Reference data ──────────────────────────────────────────────────────────
 
-const teamMembers: Entity<TeamMember> = {
+export const teamMembers: Entity<TeamMember> = {
   key: 'teamMembers',
   table: 'team_members',
   label: 'Team members',
+  version: true,
   ordered: true,
   load: store.loadTeamMembers,
   applyLocal: store.saveTeamMembersLocal,

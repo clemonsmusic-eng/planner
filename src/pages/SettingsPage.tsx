@@ -1,4 +1,7 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef } from 'react';
+import { TeamSyncStatus } from '../components/TeamSyncStatus';
+import { useAuth } from '../store/AuthContext';
+import { openTeamDraft, sameRoster } from '../lib/teamDraft';
 import { useApp, useUnsavedChanges } from '../store/AppContext';
 import { ALL_ROLES, AVAILABILITY_SLOTS, PHASE_TEMPLATES, getRoleQualifiers } from '../lib/data';
 import {
@@ -1131,13 +1134,17 @@ export function SettingsPage() {
 }
 
 export function TeamPage() {
-  return <SettingsPanels teamOnly />;
+  const { session, remote } = useAuth();
+  const owner = remote ? session?.user.id : 'local';
+  return <SettingsPanels key={owner} teamOnly draftOwner={owner} />;
 }
 
-function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
+function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwner?: string }) {
   const { state, dispatch } = useApp();
-
-  const [members, setMembers] = useState(state.teamMembers);
+  const [recovery] = useState(() => draftOwner ? openTeamDraft(draftOwner) : null);
+  const [restored, setRestored] = useState(!!recovery?.draft);
+  const [draftFailed, setDraftFailed] = useState(false);
+  const [members, setMembers] = useState(recovery?.draft?.edited ?? state.teamMembers);
   const [lists, setLists] = useState<ListCategory[]>(state.lists.map(l => ({ ...l, items: [...l.items] })));
   const [phaseTemplates, setPhaseTemplates] = useState<PhaseTemplate[]>(
     state.phaseTemplates.map((t) => ({ ...t }))
@@ -1150,10 +1157,18 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
     state.services.map((c) => ({ ...c, services: [...c.services] }))
   );
   const [newServiceCategory, setNewServiceCategory] = useState('');
-  const [isDirty, setIsDirty] = useState(false);
+  const [isDirty, setIsDirty] = useState(restored);
   const [openSections, setOpenSections] = useState<Set<string>>(() => new Set(teamOnly ? ['team'] : []));
   // Skip untouched sections when an admin saves a draft.
-  const baseline = useRef({ members, lists, phaseTemplates, auctionSettings, checklistTemplate, services });
+  const baseline = useRef({ members: recovery?.draft?.base ?? members, lists, phaseTemplates, auctionSettings, checklistTemplate, services });
+  useLayoutEffect(() => {
+    if (recovery && isDirty) setDraftFailed(!recovery.write({ base: baseline.current.members, edited: members }));
+  }, [recovery, members, isDirty]);
+  function clearDraft() {
+    recovery?.write(null);
+    setRestored(false);
+    setDraftFailed(false);
+  }
   // Never write an old roster over a newer copy received while editing.
   useEffect(() => {
     if (teamOnly && !isDirty) {
@@ -1161,8 +1176,7 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
       setMembers(state.teamMembers);
     }
   }, [teamOnly, isDirty, state.teamMembers]);
-  const rosterChanged = teamOnly && isDirty && baseline.current.members !== state.teamMembers
-    && JSON.stringify(baseline.current.members) !== JSON.stringify(state.teamMembers);
+  const rosterChanged = teamOnly && isDirty && !sameRoster(baseline.current.members, state.teamMembers);
   const [openGroups, setOpenGroups] = useState<Set<SettingsGroupKey>>(new Set());
   const [subOrder, setSubOrder] = useState<SettingsOrder>(() => loadSettingsOrder());
   const [rearranging, setRearranging] = useState(false);
@@ -1340,10 +1354,17 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
       dispatch({ type: 'UPDATE_LISTS', lists: state.lists.map((list) => changes.get(list.id) ?? list) });
     }
     baseline.current = { members, lists, phaseTemplates, auctionSettings, checklistTemplate, services };
+    if (teamOnly) clearDraft();
     setIsDirty(false);
   }
 
-  useUnsavedChanges(isDirty, save);
+  useUnsavedChanges(isDirty, save, teamOnly ? clearDraft : undefined);
+
+  function discardDraft() {
+    if (!confirm('Discard your edits and load the latest team?')) return;
+    clearDraft();
+    setIsDirty(false);
+  }
 
   const afternoonStart = shiftTimeRange('PM', 0, state.shiftTimes);
   const slotLimits: Record<AvailabilitySlot, string> = {
@@ -1861,18 +1882,26 @@ function SettingsPanels({ teamOnly }: { teamOnly: boolean }) {
             >
               Save
             </button>
-          ) : (
+          ) : !teamOnly && (
             <span className="text-xs text-ios-gray-400">All changes saved</span>
           )}
         </div>
       </div>
+      {teamOnly && <TeamSyncStatus dirty={isDirty} />}
+      {draftFailed && <p role="alert" className="px-4 py-2 text-sm text-amber-900 bg-amber-50">
+        Draft recovery unavailable. Keep this window open until you save.
+      </p>}
+      {restored && !rosterChanged && (
+        <div role="status" className="flex items-center gap-2 px-4 py-1 bg-teal-50 text-sm text-teal-900">
+          <span className="flex-1">Unsaved Team edits restored. Review before saving.</span>
+          <button onClick={discardDraft} className="min-h-[44px] font-semibold underline">Discard</button>
+        </div>
+      )}
       {rosterChanged && (
         <div role="alert" className="px-4 py-3 text-sm bg-amber-50 text-amber-900">
-          The team changed while you were editing. Save is paused to protect those changes. Note your edits before reloading.
+          {restored ? 'Restored edits are based on an older roster.' : 'The team changed while you were editing.'} Save is paused to protect those changes. Note your edits before reloading.
           <button
-            onClick={() => {
-              if (confirm('Discard your edits and load the latest team?')) setIsDirty(false);
-            }}
+            onClick={discardDraft}
             className="block py-2 font-semibold underline"
           >
             Discard edits and reload

@@ -118,7 +118,6 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'UPDATE_TEAM_MEMBERS': {
-      saveTeamMembers(action.members);
       return { ...state, teamMembers: action.members };
     }
 
@@ -297,7 +296,7 @@ const initialState: AppState = {
 type SaveDraft = () => void | boolean;
 
 interface AppContextValue {
-  registerDraft: (save: SaveDraft | null) => void;
+  registerDraft: (save: SaveDraft | null, discard?: () => void) => void;
   confirmLeave: (leave: () => void) => void;
   state: AppState;
   dispatch: React.Dispatch<Action>;
@@ -320,7 +319,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const { ceiling, session } = useAuth();
   const draft = useRef<SaveDraft | null>(null);
-  const registerDraft = useCallback((save: SaveDraft | null) => { draft.current = save; }, []);
+  const discardDraft = useRef<(() => void) | undefined>();
+  const registerDraft = useCallback((save: SaveDraft | null, discard?: () => void) => {
+    draft.current = save;
+    discardDraft.current = discard;
+  }, []);
   // A menu click can select a project and change tabs together. Hold both
   // actions so choosing Keep editing leaves the whole selection untouched.
   const [pending, setPending] = useState<Array<() => void>>([]);
@@ -329,6 +332,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     else leave();
   }, []);
   const guardedDispatch = useCallback((action: Action) => {
+    if (action.type === 'UPDATE_TEAM_MEMBERS') {
+      if (clampToCeiling(state.access.level, ceiling) !== 'admin') return;
+      // Persist and enqueue before leaving Team. Reducers may be replayed or
+      // deferred by React and should never notify sync subscribers mid-render.
+      saveTeamMembers(action.members);
+    }
     if (draft.current && (
       (action.type === 'SET_ACTIVE_TAB' && action.tab !== state.activeTab) ||
       (action.type === 'SET_ACCESS' && !canOpenPage(action.access.level, state.activeTab)) ||
@@ -337,11 +346,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     )) {
       confirmLeave(() => dispatch(action));
     } else dispatch(action);
-  }, [confirmLeave, state.activeTab]);
+  }, [confirmLeave, state.activeTab, ceiling, state.access.level]);
 
   function resolveLeave(choice: 'save' | 'discard' | 'stay') {
     setPending([]);
     if (choice === 'stay' || (choice === 'save' && draft.current?.() === false)) return;
+    if (choice === 'discard') discardDraft.current?.();
     pending.forEach((leave) => leave());
   }
 
@@ -385,7 +395,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
    */
   useEffect(() => {
     if (!isRemoteEnabled || !session) return;
-    onRemoteChange(() => dispatch({ type: 'LOAD_STATE', state: readStored() }));
+    onRemoteChange((scope) => dispatch({ type: 'LOAD_STATE',
+      state: scope === 'team' ? { teamMembers: loadTeamMembers() } : readStored(),
+    }));
     void startSync();
     return () => {
       onRemoteChange(null);
@@ -552,13 +564,13 @@ export function useApp(): AppContextValue {
   return ctx;
 }
 
-export function useUnsavedChanges(dirty: boolean, save: SaveDraft) {
+export function useUnsavedChanges(dirty: boolean, save: SaveDraft, onDiscard?: () => void) {
   const { registerDraft } = useApp();
   useLayoutEffect(() => {
     if (!dirty) return;
-    registerDraft(save);
+    registerDraft(save, onDiscard);
     return () => registerDraft(null);
-  }, [dirty, registerDraft, save]);
+  }, [dirty, registerDraft, save, onDiscard]);
   useBeforeUnload(dirty);
 }
 

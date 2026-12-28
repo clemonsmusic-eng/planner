@@ -1,3 +1,5 @@
+import { sameRoster } from '../teamDraft';
+import type { TeamMember } from '../../types';
 import { flushStorage } from '../durableStorage';
 import { supabase } from '../supabase';
 import { observeSaves } from '../storage';
@@ -37,12 +39,21 @@ export interface Conflict {
   label: string;
   /** What this device holds, and what the server holds, for the sheet to show. */
   revision?: string;
+  op?: Pending['op'];
+  serverVersion?: string;
+  serverPosition?: number;
   mine: unknown;
   theirs: unknown;
   describe: { mine: string; theirs: string };
 }
 
+const TEAM = 'teamMembers';
+type TeamStatus = 'waiting' | 'checking' | 'confirmed' | 'failed' | 'conflict' | 'unknown';
+
 export interface SyncState {
+  teamStatus: TeamStatus;
+  teamCheckedAt: string | null;
+  teamError: string | null;
   phase: SyncPhase;
   pending: number;
   lastSyncedAt: string | null;
@@ -77,6 +88,9 @@ function markAdopted(): void {
 }
 
 let state: SyncState = {
+  teamStatus: 'unknown',
+  teamCheckedAt: null,
+  teamError: null,
   phase: 'off',
   pending: 0,
   lastSyncedAt: null,
@@ -102,8 +116,9 @@ export function subscribe(fn: Listener): () => void {
 export const getSyncState = (): SyncState => state;
 
 /** Called after a pull so the app can re-read local storage into React state. */
-let onPulled: (() => void) | null = null;
-export function onRemoteChange(fn: (() => void) | null): void {
+type PullHandler = (scope?: 'team') => void;
+let onPulled: PullHandler | null = null;
+export function onRemoteChange(fn: PullHandler | null): void {
   onPulled = fn;
 }
 
@@ -143,8 +158,16 @@ function recordSave(key: string, after: unknown) {
   snapshots.set(key, next);
   if (changes.length === 0) return;
   enqueue(changes);
-  emit({ pending: readOutbox().length });
-  void schedulePush();
+  if (key === TEAM) {
+    // Save is an explicit user action. Don't rely on a timer that a closed
+    // laptop or a backgrounded phone can suspend before the first request.
+    teamRead++;
+    emit({ pending: readOutbox().length, teamStatus: 'waiting', teamError: null });
+    queueMicrotask(() => { void sync(); });
+  } else {
+    emit({ pending: readOutbox().length });
+    schedulePush();
+  }
 }
 
 // ─── Pushing ─────────────────────────────────────────────────────────────────
@@ -160,20 +183,38 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
   const entity = entityByKey.get(pending.entity);
   if (!entity || !supabase) throw new Error('Cannot upload this kind of change.');
 
+  const baseline = getBaseline(pending.entity, pending.id);
   if (pending.op === 'delete') {
-    const { error } = await supabase.from(entity.table).delete().eq('id', pending.id);
+    const request = supabase.from(entity.table).delete().eq('id', pending.id);
+    if (pending.entity !== TEAM) {
+      const { error } = await request;
+      if (error) throw error;
+      return null;
+    }
+    if (!baseline) {
+      // A new member removed offline may never have reached the server.
+      const clash = await readConflict(entity, pending, null);
+      return clash.theirs ? clash : null;
+    }
+    const { data, error } = await request.eq('updated_at', baseline).select('id');
     if (error) throw error;
+    if (!data?.length) {
+      const conflict = await readConflict(entity, pending, null);
+      if (conflict.theirs) return conflict;
+    }
+    setBaseline(pending.entity, pending.id, undefined);
     return null;
   }
 
   const items = entity.load();
   const index = items.findIndex((i) => entity.id(i) === pending.id);
   // Queued, then deleted before it was ever sent. Nothing to do.
-  if (index < 0) return null;
+  if (index < 0) {
+    if (pending.entity === TEAM) throw new Error('The saved team member could not be read. Check this device before retrying.');
+    return null;
+  }
   const item = items[index];
   const row = entity.toRow(item, index);
-
-  const baseline = getBaseline(pending.entity, pending.id);
 
   /*
    * Where a row carries a version, the update is conditional on the server
@@ -190,35 +231,49 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
       .select('*');
     if (error) throw error;
     if (data && data.length > 0) {
+      if (pending.entity === TEAM && !data[0].updated_at) throw new Error('Missing team save confirmation.');
       setBaseline(pending.entity, pending.id, (data[0] as any).updated_at);
       return null;
     }
-    const { data: theirs, error: lookupError } = await supabase
-      .from(entity.table)
-      .select('*')
-      .eq('id', pending.id)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
-    // Gone from the server entirely: somebody deleted it while this device was
-    // away. Treated as a conflict too, since silently recreating it would undo
-    // a deliberate delete.
-    return {
-      entity: pending.entity,
-      id: pending.id,
-      label: entity.label,
-      revision: pending.revision,
-      mine: item,
-      theirs: theirs ? entity.fromRow(theirs as any) : null,
-      describe: describe(entity, item, theirs ? entity.fromRow(theirs as any) : null),
-    };
+    return checkRetry(entity, pending, item, index);
   }
 
-  const { data, error } = await supabase.from(entity.table).upsert(row).select('*');
+  // Without a baseline, a roster save may create a person but must not
+  // replace a person with that ID who already exists on another device.
+  const table = supabase.from(entity.table);
+  const { data, error } = await (pending.entity === TEAM ? table.insert(row) : table.upsert(row)).select('*');
+  if (pending.entity === TEAM && error?.code === '23505') return checkRetry(entity, pending, item, index);
   if (error) throw error;
+  if (pending.entity === TEAM && !data?.[0]?.updated_at) {
+    throw new Error('The server did not confirm the team save. The change is still on this device.');
+  }
   if (data && data[0]) {
     setBaseline(pending.entity, pending.id, (data[0] as any).updated_at);
   }
   return null;
+}
+
+async function checkRetry(entity: Entity, pending: Pending, item: unknown, index: number) {
+  const clash = await readConflict(entity, pending, item);
+  // Server committed but the response was lost. Treat an exact retry as
+  // successful, including the person's position in the roster.
+  if (pending.entity === TEAM && clash.theirs && clash.serverPosition === index &&
+      sameRoster([item as TeamMember], [clash.theirs as TeamMember])) {
+    setBaseline(TEAM, pending.id, clash.serverVersion);
+    return null;
+  }
+  return clash;
+}
+
+async function readConflict(entity: Entity, pending: Pending, mine: unknown): Promise<Conflict> {
+  const { data, error } = await supabase!.from(entity.table).select('*').eq('id', pending.id).maybeSingle();
+  if (error) throw error;
+  const theirs = data ? entity.fromRow(data) : null;
+  return {
+    entity: pending.entity, id: pending.id, label: entity.label, revision: pending.revision,
+    op: pending.op, serverVersion: data?.updated_at, serverPosition: data?.sort_order, mine, theirs,
+    describe: describe(entity, mine, theirs),
+  };
 }
 
 /** A line each for the two sides of a conflict, so the sheet can label them. */
@@ -237,11 +292,60 @@ function describe(entity: Entity, mine: any, theirs: any): { mine: string; their
 let generation = 0;
 let unlinkedEdits = 0;
 
-async function pullAll(session: number): Promise<boolean> {
+// Keep roster reads independent of unrelated project conflicts and file
+// transfers. A later save, a newer request, or a sign-out invalidates the read.
+let teamRead = 0;
+const teamWaiting = () => readOutbox().some((entry) => entry.entity === TEAM);
+
+async function pullTeam(session: number) {
+  const entity = entityByKey.get(TEAM);
+  if (!supabase || !entity || session !== generation || !isAdopted() || teamWaiting()) return;
+  const ticket = ++teamRead;
+  const before = JSON.stringify(entity.load());
+  emit({ teamStatus: 'checking', teamError: null });
+  try {
+    const { data, error } = await supabase.from(entity.table).select('*').order('sort_order', { ascending: true });
+    if (ticket !== teamRead || session !== generation) return;
+    if (error) throw error;
+    if (!Array.isArray(data)) throw new Error('The server did not return a roster.');
+    if (teamWaiting() || before !== JSON.stringify(entity.load())) {
+      emit({ teamStatus: 'waiting' });
+      schedulePush();
+      return;
+    }
+    entity.applyLocal(data.map((r) => entity.fromRow(r)));
+    setBaselines(data.map(r => ({ entity: TEAM, id: String(r.id), version: r.updated_at })));
+    flushStorage();
+    const current = entity.load();
+    snapshots.set(TEAM, fingerprint(entity, current));
+    // Another browser window may already have written this exact roster
+    // to storage while this window still displays an older React snapshot.
+    onPulled?.('team');
+    emit({ teamStatus: 'confirmed', teamCheckedAt: new Date().toISOString(), teamError: null });
+  } catch (error) {
+    if (session !== generation || ticket !== teamRead) return;
+    emit({ teamStatus: 'failed', teamError: errorSummary(error) });
+    throw error;
+  }
+}
+
+/** A cheap refresh on Team entry and while the roster is visible. */
+export async function refreshTeam() {
+  if (!supabase || state.phase === 'off' || !isAdopted()) return;
+  if (teamWaiting()) {
+    if (state.teamStatus !== 'conflict') return sync();
+    return;
+  }
+  // A regular sync may also request this row set. Only the newest response applies.
+  await pullTeam(generation).catch(() => { /* the roster status shows the failure */ });
+}
+
+async function pullAll(session: number, joining = false): Promise<boolean> {
   if (!supabase) return false;
   const edits = unlinkedEdits;
   const staged: (() => void)[] = [];
   for (const entity of ENTITIES) {
+    if (!joining && entity.key === TEAM) continue;
     // Only the collections the user reorders carry a sort column; asking for
     // it on the others is a 400, not an ignored hint.
     const query = supabase.from(entity.table).select('*');
@@ -262,7 +366,9 @@ async function pullAll(session: number): Promise<boolean> {
   flushStorage();
   // Local storage is now the server's copy, so the diff baseline has to be too
   // — otherwise the next save would queue every row as changed.
-  seedSnapshots();
+  for (const entity of ENTITIES) {
+    if (joining || entity.key !== TEAM) snapshots.set(entity.key, fingerprint(entity, entity.load()));
+  }
   localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
   onPulled?.();
   return true;
@@ -271,10 +377,26 @@ async function pullAll(session: number): Promise<boolean> {
 // ─── The round trip ──────────────────────────────────────────────────────────
 
 let running: Promise<void> | null = null;
+let repeatRequested = false;
+let sweeping = false;
+
+async function syncFiles(session: number) {
+  if (sweeping) return;
+  sweeping = true;
+  try {
+    const swept = await sweepFiles(loadProjects()).catch(() => null);
+    const filesWaiting = swept ? swept.outstanding : await countOutstanding(loadProjects());
+    if (session === generation) emit({ filesWaiting });
+  } catch { /* File checks are retried on the next sync. */ }
+  finally { sweeping = false; }
+}
 
 export function sync(): Promise<void> {
   if (!supabase || state.phase === 'off' || !isAdopted()) return Promise.resolve();
-  if (running) return running;
+  if (running) {
+    repeatRequested = true;
+    return running;
+  }
   const session = generation;
   running = (async () => {
     emit({ phase: 'syncing', error: null, errorDetail: null });
@@ -283,20 +405,33 @@ export function sync(): Promise<void> {
     try {
       const conflicts: Conflict[] = [];
       let failure: Error | undefined;
-      for (const pending of readOutbox()) {
+      // Put explicit roster saves ahead of unrelated queued work.
+      const queue = readOutbox().sort((a, b) => Number(b.entity === TEAM) - Number(a.entity === TEAM));
+      for (const pending of queue) {
         if (session !== generation) return;
         try {
           const clash = await pushOne(pending);
           if (session !== generation) return;
-          if (clash) conflicts.push(clash);
+          if (clash) {
+            conflicts.push(clash);
+            if (pending.entity === TEAM) emit({ teamStatus: 'conflict' });
+          }
           else dequeue([pending]);
         } catch (error) {
+          if (session !== generation) return;
+          if (pending.entity === TEAM) emit({ teamStatus: 'failed', teamError: errorSummary(error) });
           const label = entityByKey.get(pending.entity)?.label ?? pending.entity;
           failure ??= new Error(label + ' — ' + errorDetail(error));
         }
       }
       if (session !== generation) return;
       flushStorage();
+      try {
+        await pullTeam(session);
+      } catch (e) {
+        failure ??= new Error('Team members — ' + errorDetail(e));
+      }
+      if (session !== generation) return;
       if (failure) {
         emit({ conflicts });
         throw failure;
@@ -334,9 +469,7 @@ export function sync(): Promise<void> {
        * and a bucket that is briefly unreachable does not turn the whole round
        * trip red. What is outstanding is counted and said instead.
        */
-      const swept = await sweepFiles(loadProjects()).catch(() => null);
-      if (session !== generation) return;
-      emit({ filesWaiting: swept ? swept.outstanding : await countOutstanding(loadProjects()) });
+      void syncFiles(session);
     } catch (e) {
       if (session !== generation) return;
       const detail = errorDetail(e);
@@ -349,7 +482,10 @@ export function sync(): Promise<void> {
       });
     } finally {
       running = null;
-      if (session !== generation && state.phase !== 'off') schedulePush();
+      if ((repeatRequested || session !== generation) && state.phase !== 'off') {
+        repeatRequested = false;
+        queueMicrotask(() => { void sync(); });
+      }
     }
   })();
   return running;
@@ -359,12 +495,19 @@ export function sync(): Promise<void> {
 
 /** Keep this device's copy: re-baseline to the server's version and push over it. */
 export async function resolveKeepMine(conflict: Conflict): Promise<void> {
-  if (!supabase) return;
+  if (!supabase || !readOutbox().some((entry) => entry.entity === conflict.entity &&
+    entry.id === conflict.id && entry.revision === conflict.revision)) return;
   const entity = entityByKey.get(conflict.entity);
   if (!entity) return;
   const { data, error } = await supabase.from(entity.table).select('updated_at').eq('id', conflict.id).maybeSingle();
   if (error) {
     emit({ phase: 'error', error: errorSummary(error), errorDetail: errorDetail(error) });
+    return;
+  }
+  if (conflict.entity === TEAM && (data?.updated_at !== conflict.serverVersion ||
+      !readOutbox().some((entry) => entry.entity === TEAM && entry.revision === conflict.revision))) {
+    // The user has not reviewed this newer version.
+    await sync();
     return;
   }
   setBaseline(conflict.entity, conflict.id, (data as any)?.updated_at);
@@ -374,7 +517,7 @@ export async function resolveKeepMine(conflict: Conflict): Promise<void> {
 
 /** Take the server's copy: drop the local change and let the pull bring it down. */
 export async function resolveTakeTheirs(conflict: Conflict): Promise<void> {
-  dequeue([{ entity: conflict.entity, id: conflict.id, op: 'upsert', at: '', revision: conflict.revision }]);
+  dequeue([{ entity: conflict.entity, id: conflict.id, op: conflict.op ?? 'upsert', at: '', revision: conflict.revision }]);
   emit({
     conflicts: state.conflicts.filter((c) => c !== conflict),
     phase: 'idle',
@@ -445,7 +588,7 @@ export async function adoptServer(): Promise<void> {
   if (!supabase) return;
   emit({ phase: 'syncing', error: null });
   try {
-    if (!(await pullAll(generation))) throw new Error('Joining stopped to protect pending edits.');
+    if (!(await pullAll(generation, true))) throw new Error('Joining stopped to protect pending edits.');
     markAdopted();
     emit({
       phase: 'idle',
@@ -508,6 +651,7 @@ function beginLive(): void {
   poll = setInterval(() => { void sync(); }, 60_000);
   window.addEventListener('online', onBackOnline);
   window.addEventListener('focus', onVisible);
+  window.addEventListener('pageshow', onVisible);
   document.addEventListener('visibilitychange', onVisible);
 }
 
@@ -516,6 +660,7 @@ export function stop(): void {
   if (pushTimer) clearTimeout(pushTimer);
   if (pullTimer) clearTimeout(pullTimer);
   window.removeEventListener('focus', onVisible);
+  window.removeEventListener('pageshow', onVisible);
   document.removeEventListener('visibilitychange', onVisible);
   observeSaves(null);
   channel?.unsubscribe();
@@ -523,7 +668,7 @@ export function stop(): void {
   if (poll) clearInterval(poll);
   poll = null;
   window.removeEventListener('online', onBackOnline);
-  emit({ phase: 'off', conflicts: [] });
+  emit({ phase: 'off', conflicts: [], teamStatus: 'unknown', teamCheckedAt: null, teamError: null });
 }
 
 function onVisible() {
