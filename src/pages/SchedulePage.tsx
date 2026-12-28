@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../store/AppContext';
 import { Card } from '../components/Card';
 import { ShiftEditSheet, type ShiftEditValues } from '../components/ShiftEditSheet';
@@ -9,14 +9,17 @@ import { formatDateLabel, shiftTimeRange } from '../lib/dateUtils';
 import { startTimeLookup } from '../lib/shiftStartTimes';
 import { useAddShift } from '../components/AddShiftContext';
 import { FloatingSaveButton, FloatingSaveSpacer } from '../components/FloatingSaveButton';
-import { applyScheduleEdit, type ScheduleEdit } from '../lib/scheduleEdits';
-import { applyShiftEdit } from '../lib/applyShiftEdit';
+import { applyScheduleEdit, scheduleEditIssue, type ScheduleEdit } from '../lib/scheduleEdits';
+import { approvedForRole, crewOptions, reviewStaffing, staffingSummary } from '../lib/staffing';
+import { StaffingStatus } from '../components/StaffingStatus';
+import { bookingContext, checkedEdit, mergeScheduleDraft } from '../lib/scheduleTransactions';
+import { applyShiftEdit, shiftEditIssue } from '../lib/applyShiftEdit';
 import { totalBudgetedHours } from '../lib/budgets';
 import { DragGhost, ScheduleCalendar, useShiftDrag, type DragPayload, type ExternalCalShift } from '../components/ScheduleCalendar';
 import { useIsWideLayout } from '../lib/useMediaQuery';
 import { can } from '../lib/access';
 import { ExportScheduleButton } from '../components/ExportPlanButton';
-import type { ScheduleEntry, ScheduleDay, TeamMember, ExperienceLevel, TeamMemberAvailability, PhaseId, RoleType } from '../types';
+import type { ScheduleEntry, ScheduleDay, TeamMember, ExperienceLevel, Project } from '../types';
 
 const RAIL_WIDTH_KEY = 'st-planner-schedule-rail-width';
 const OTHER_SHIFTS_KEY = 'st-planner-show-other-shifts';
@@ -25,23 +28,6 @@ const RAIL_MAX = 620;
 
 const PACK_SORT_PHASES = new Set(['phase-3', 'phase-4-1', 'phase-4-2']);
 const CLEANOUT_PHASES  = new Set(['phase-6', 'phase-lot-prep', 'phase-pickup-prep', 'phase-7']);
-
-const DAY_NAMES: (keyof TeamMemberAvailability)[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function isMemberAvailableForShift(member: TeamMember, dateStr: string, shift: 'AM' | 'PM' | 'Full Day'): boolean {
-  if ((member.timeOff ?? []).some((t) => dateStr >= t.startDate && dateStr <= t.endDate)) return false;
-  const d = new Date(dateStr + 'T12:00:00');
-  const slot = member.availability[DAY_NAMES[d.getDay()]];
-  if (slot === 'Unavailable') return false;
-  if (slot === 'Full Day') return true;
-  return slot === shift;
-}
-
-function isMemberApprovedForRole(member: TeamMember, phaseId: string, role: RoleType): boolean {
-  const pr = member.phaseRoles[phaseId as PhaseId];
-  if (!pr || pr === 'N/A') return false;
-  return pr.includes(role);
-}
 
 function experienceMultiplier(level: ExperienceLevel): string {
   return level === 'High' ? '0.85×' : level === 'Low' ? '1.15×' : '1.00×';
@@ -114,8 +100,11 @@ export function SchedulePage() {
    * in this component so switching tabs mid-edit doesn't silently discard it,
    * and it is deliberately not persisted — work in progress is not a plan.
    */
-  const draft = state.scheduleDraft?.id === storedProject?.id ? state.scheduleDraft : null;
-  const activeProject = draft ?? storedProject;
+  const draft = storedProject && can(state.access.level, 'editSchedule') ? state.scheduleDrafts[storedProject.id] : null;
+  const original = draft?.edited ?? storedProject;
+  const bookings = useMemo(() => bookingContext(state, storedProject?.id ?? ''), [state, storedProject?.id]);
+  const activeProject = useMemo(() => original?.schedule && original.inputs.status !== 'archived'
+    ? reviewStaffing(original, state.teamMembers, bookings) : original, [original, state.teamMembers, bookings]);
   const isDirty = !!draft;
   /*
    * A Team Member sees the schedule but does not change it, which is exactly
@@ -124,12 +113,31 @@ export function SchedulePage() {
    */
   const historyOnly = activeProject?.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived' && !activeProject.schedule;
   const readOnly = historyOnly || !can(state.access.level, 'editSchedule');
-  const scheduleLocked = readOnly || !!activeProject?.inputs.scheduleLocked;
+  const scheduleLocked = readOnly || !!storedProject?.inputs.scheduleLocked;
+
+  function saveDraft() {
+    if (!storedProject || !draft || scheduleLocked) return;
+    try {
+      const merged = mergeScheduleDraft(draft.base, draft.edited, storedProject);
+      const ready = checkedEdit(state, storedProject, merged);
+      if (ready.schedule && staffingSummary(ready.schedule).overMax &&
+        !window.confirm('This schedule exceeds a weekly hour limit. Save it with the warning?')) return;
+      dispatch({ type: 'SAVE_PLANS', changes: [ready] });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Unable to save this draft.');
+    }
+  }
+
+  function stage(next: Project) {
+    if (activeProject && next !== activeProject) dispatch({ type: 'SET_SCHEDULE_DRAFT', project: next });
+  }
 
   /** Route an edit into the draft, starting one from the stored project. */
   function edit(e: ScheduleEdit) {
     if (!activeProject || scheduleLocked) return;
-    dispatch({ type: 'SET_SCHEDULE_DRAFT', project: applyScheduleEdit(activeProject, e, state.teamMembers) });
+    const problem = scheduleEditIssue(activeProject, e);
+    if (problem) return window.alert(problem);
+    stage(applyScheduleEdit(activeProject, e, state.teamMembers, bookings));
   }
 
   /** A shift's start, where one was set on it rather than left to Settings. */
@@ -151,6 +159,9 @@ export function SchedulePage() {
       title: phaseId ? `Edit ${first.phaseName}` : 'Edit Shift',
       subtitle: phaseId ? day.label : `${day.label} · ${new Set(day.entries.map((e) => e.phaseId)).size} shift(s)`,
       initial: {
+        mixedShift: entries.some(e => e.shift !== first.shift),
+        mixedTime: entries.some(e => startTimeOf(e.phaseId, day.date) !== startTimeOf(first.phaseId, day.date)),
+        entryIds: entries.map(e => e.id),
         shift: first.shift,
         date: day.date,
         startTime: startTimeOf(first.phaseId, day.date) ?? null,
@@ -161,8 +172,10 @@ export function SchedulePage() {
   /** Route the edit window's answers into the draft. */
   function applyShiftEditor(target: ShiftEditorTarget, values: ShiftEditValues) {
     if (!activeProject || scheduleLocked) return;
-    const next = applyShiftEdit(activeProject, target, values, state.teamMembers);
-    if (next !== activeProject) dispatch({ type: 'SET_SCHEDULE_DRAFT', project: next });
+    const issue = shiftEditIssue(activeProject, target, values);
+    if (issue) return issue;
+    const next = applyShiftEdit(activeProject, target, values, state.teamMembers, bookings);
+    stage(next);
   }
 
   /**
@@ -177,10 +190,10 @@ export function SchedulePage() {
     if (!activeProject || scheduleLocked) return;
     const next = phasesOn(day).reduce(
       (project, phase) =>
-        applyScheduleEdit(project, { kind: 'removeShift', date: day.date, phaseId: phase.id }, state.teamMembers),
+        applyScheduleEdit(project, { kind: 'removeShift', date: day.date, phaseId: phase.id }, state.teamMembers, bookings),
       activeProject
     );
-    if (next !== activeProject) dispatch({ type: 'SET_SCHEDULE_DRAFT', project: next });
+    stage(next);
   }
 
   const addShift = useAddShift();
@@ -475,15 +488,18 @@ export function SchedulePage() {
             {schedule && can(state.access.level, 'exportFiles') && (
               <ExportScheduleButton project={activeProject} schedule={schedule} />
             )}
-            {!readOnly && <LockButton
+            {!readOnly && !isDirty && <LockButton
               isLocked={scheduleLocked}
               onToggle={() =>
                 dispatch({ type: 'SET_LOCK', projectId: activeProject.id, which: 'schedule', locked: !scheduleLocked })
               }
             />}
-            {!readOnly && <button
+            {isDirty && <button type="button" className="text-xs font-semibold text-red-700 p-2"
+              onClick={() => { if (window.confirm('Discard unsaved schedule changes for this project?')) dispatch({ type: 'DISCARD_DRAFT', id: activeProject.id }); }}>
+              Discard draft
+            </button>}
+            {!readOnly && !isDirty && <button
               onClick={() => {
-                dispatch({ type: 'SET_SCHEDULE_DRAFT', project: null });
                 generateAndSaveSchedule(activeProject.id);
               }}
               disabled={scheduleLocked}
@@ -498,6 +514,11 @@ export function SchedulePage() {
             it is the number every edit below moves — adding crew or hours here
             is what pushes a job over what was sold.
           */}
+          {schedule && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
+            <StaffingStatus schedule={schedule} />
+            {budgetHours <= 0 && <span className="text-xs text-ios-gray-600">No budget set</span>}
+            {isDirty && <span className="text-xs font-semibold text-amber-800">{scheduleLocked ? 'Draft · schedule locked' : 'Unsaved draft'}</span>}
+          </div>}
           {schedule && budgetHours > 0 && (
             <div className="mb-2">
               <div className="flex items-baseline justify-between gap-2">
@@ -654,7 +675,6 @@ export function SchedulePage() {
               <button
                 disabled={scheduleLocked}
                 onClick={() => {
-                dispatch({ type: 'SET_SCHEDULE_DRAFT', project: null });
                 generateAndSaveSchedule(activeProject.id);
               }}
                 className="bg-teal-600 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px] disabled:opacity-50"
@@ -777,6 +797,7 @@ export function SchedulePage() {
 
       {memberPickerEntry && (
         <MemberPickerSheet
+          project={activeProject}
           entry={memberPickerEntry}
           teamMembers={state.teamMembers}
           onSelect={(memberId, memberName) => {
@@ -792,13 +813,15 @@ export function SchedulePage() {
           phaseTemplates={state.phaseTemplates}
           defaultDate={schedule?.days[0]?.date ?? activeProject.inputs.targetMoveDate}
           teamMembers={state.teamMembers}
-          projects={state.projects}
+          projects={state.projects.map(p => p.id === activeProject.id ? activeProject : p)}
+          projectId={activeProject.id}
+          shiftTimes={state.shiftTimes}
           onAdd={(shift) => edit({ kind: 'addShift', shift })}
           onClose={addShift.closeSheet}
         />
       )}
 
-      {isDirty && <FloatingSaveButton onSave={() => dispatch({ type: 'COMMIT_SCHEDULE_DRAFT' })} />}
+      {isDirty && !scheduleLocked && <FloatingSaveButton onSave={saveDraft} />}
     </>
   );
 }
@@ -953,7 +976,7 @@ function DaySection({
       {!collapsed && (
         <fieldset disabled={locked} className="min-w-0 px-4 py-2 space-y-2">
           {groupEntriesByPhase(day.entries).map(({ phaseName, entries: phaseEntries }) => (
-            <Card key={phaseName} className="overflow-hidden">
+            <Card key={phaseEntries[0].phaseId} className="overflow-hidden">
               {/* The phase bar doubles as the grab handle for this one shift. */}
               <div
                 className="px-3 py-2 bg-ios-gray-100 border-b border-ios-gray-200 flex items-center justify-between gap-2"
@@ -1162,13 +1185,10 @@ function formatHours(hours: number): string {
 function groupEntriesByPhase(entries: ScheduleEntry[]) {
   const map = new Map<string, ScheduleEntry[]>();
   for (const entry of entries) {
-    if (!map.has(entry.phaseName)) map.set(entry.phaseName, []);
-    map.get(entry.phaseName)!.push(entry);
+    if (!map.has(entry.phaseId)) map.set(entry.phaseId, []);
+    map.get(entry.phaseId)!.push(entry);
   }
-  return Array.from(map.entries()).map(([phaseName, entryList]) => ({
-    phaseName,
-    entries: entryList,
-  }));
+  return Array.from(map.values(), entries => ({ phaseName: entries[0].phaseName, entries }));
 }
 
 function EntryRow({
@@ -1231,8 +1251,8 @@ function EntryRow({
             {SHIFT_LABELS[entry.shift]} · {entry.hours}h
           </span>
           {entry.warnings.length > 0 && (
-            <span className="text-xs text-yellow-700 truncate">
-              {entry.warnings[0]}
+            <span className="text-xs text-amber-800 break-words">
+              {entry.warnings.join(' · ')}
             </span>
           )}
         </div>
@@ -1245,24 +1265,31 @@ function EntryRow({
 }
 
 function MemberPickerSheet({
+  project,
   entry,
   teamMembers,
   onSelect,
   onClose,
 }: {
+  project: Project;
   entry: ScheduleEntry;
   teamMembers: TeamMember[];
   onSelect: (memberId: string | null, memberName: string | null) => void;
   onClose: () => void;
 }) {
-  const approved = teamMembers.filter((m) => isMemberApprovedForRole(m, entry.phaseId, entry.role));
-  const notApproved = teamMembers.filter((m) => !isMemberApprovedForRole(m, entry.phaseId, entry.role));
+  const { state } = useApp();
+  const withoutSlot = { ...project, schedule: project.schedule && { ...project.schedule,
+    days: project.schedule.days.map(d => ({ ...d, entries: d.entries.filter(e => e.id !== entry.id) })) } };
+  const options = crewOptions(entry, teamMembers, withoutSlot, bookingContext(state, project.id));
+  const approved = teamMembers.filter((m) => approvedForRole(m, entry.phaseId, entry.role));
+  const notApproved = teamMembers.filter((m) => !approvedForRole(m, entry.phaseId, entry.role));
 
   function MemberRow({ member }: { member: TeamMember }) {
-    const available = isMemberAvailableForShift(member, entry.date, entry.shift);
+    const available = options.find(o => o.member.id === member.id);
     const isSelected = entry.assignedMember === member.id;
     return (
       <button
+        disabled={!available}
         onClick={() => onSelect(member.id, member.name)}
         className={`w-full flex items-center gap-3 px-4 py-3 min-h-[50px] text-left active:bg-ios-gray-50 border-b border-ios-gray-100 last:border-0`}
       >
@@ -1270,6 +1297,7 @@ function MemberPickerSheet({
         <span className={`flex-1 text-sm font-medium ${available ? 'text-teal-900' : 'text-ios-gray-500'}`}>
           {member.name}
         </span>
+        {available?.over && <span className="text-xs text-amber-800">Over weekly limit</span>}
         {!available && (
           <span className="text-[10px] text-red-500 font-semibold flex-shrink-0">Unavailable</span>
         )}

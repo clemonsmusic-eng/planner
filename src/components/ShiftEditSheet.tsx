@@ -16,6 +16,11 @@ export interface ShiftEditValues {
   date: string;
   /** "HH:mm", or null to fall back to the Settings default for the slot. */
   startTime: string | null;
+  entryIds?: string[];
+  mixedShift?: boolean;
+  mixedTime?: boolean;
+  changeShift?: boolean;
+  changeTime?: boolean;
 }
 
 const SHIFTS: ('AM' | 'PM' | 'Full Day')[] = ['AM', 'PM', 'Full Day'];
@@ -40,23 +45,33 @@ export function ShiftEditSheet({
   subtitle?: string;
   initial: ShiftEditValues;
   shiftTimes: { am: string; pm: string };
-  onApply: (values: ShiftEditValues) => void;
+  onApply: (values: ShiftEditValues) => string | null | void;
   onClose: () => void;
 }) {
   const [shift, setShift] = useState(initial.shift);
   const [date, setDate] = useState(initial.date);
-  const [startTime, setStartTime] = useState(initial.startTime ?? '');
+  const [startTime, setStartTime] = useState(initial.mixedTime ? '' : initial.startTime ?? '');
+  const [shiftChosen, setShiftChosen] = useState(false);
+  const [timeChosen, setTimeChosen] = useState(false);
+  const [issue, setIssue] = useState('');
+  const keepTypes = initial.mixedShift && !shiftChosen;
+  const keepTimes = initial.mixedTime && !timeChosen;
 
   const fallback = defaultStartFor(shift, shiftTimes);
 
   function save() {
-    onApply({
+    const error = onApply({
+      ...initial,
       shift,
-      date: date || initial.date,
-      // An empty field is not "no start", it is "whatever Settings says" — so
-      // it clears the override rather than storing a blank one.
-      startTime: startTime.trim() === '' ? null : startTime,
+      date,
+      startTime: startTime || null,
+      changeShift: initial.mixedShift ? shiftChosen : shift !== initial.shift,
+      changeTime: initial.mixedTime ? timeChosen : (startTime || null) !== initial.startTime,
     });
+    if (error) {
+      setIssue(error);
+      return;
+    }
     onClose();
   }
 
@@ -82,10 +97,10 @@ export function ShiftEditSheet({
                 <button
                   key={s}
                   type="button"
-                  onClick={() => setShift(s)}
-                  aria-pressed={shift === s}
+                  onClick={() => { setShift(s); setShiftChosen(true); setIssue(''); }}
+                  aria-pressed={!keepTypes && shift === s}
                   className={`min-h-[44px] rounded-xl border text-sm font-semibold ${
-                    shift === s
+                    !keepTypes && shift === s
                       ? 'border-teal-600 bg-teal-600 text-white'
                       : 'border-ios-gray-300 bg-white text-teal-900'
                   }`}
@@ -94,6 +109,12 @@ export function ShiftEditSheet({
                 </button>
               ))}
             </div>
+            {initial.mixedShift && (
+              <button type="button" onClick={() => { setShiftChosen(false); setIssue(''); }}
+                className="min-h-[44px] text-sm font-semibold text-teal-700" aria-pressed={!!keepTypes}>
+                {keepTypes ? 'Keeping each shift type' : 'Keep each original shift type'}
+              </button>
+            )}
           </div>
 
           <div>
@@ -107,7 +128,7 @@ export function ShiftEditSheet({
               id="shift-edit-date"
               type="date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => { setDate(e.target.value); setIssue(''); }}
               className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 bg-white px-3 py-2 text-base text-teal-900"
             />
             <p className="mt-1.5 text-xs text-ios-gray-500">
@@ -127,30 +148,40 @@ export function ShiftEditSheet({
                 id="shift-edit-time"
                 type="time"
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="flex-1 min-h-[44px] rounded-xl border border-ios-gray-300 bg-white px-3 py-2 text-base text-teal-900"
+                onChange={(e) => { setStartTime(e.target.value); setTimeChosen(true); setIssue(''); }}
+                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-ios-gray-300 bg-white px-3 py-2 text-base text-teal-900"
               />
               <button
                 type="button"
-                onClick={() => setStartTime('')}
-                disabled={startTime === ''}
+                onClick={() => { setStartTime(''); setTimeChosen(true); setIssue(''); }}
+                disabled={!keepTimes && startTime === ''}
                 className="min-h-[44px] px-3 rounded-xl border border-ios-gray-300 text-sm font-semibold text-ios-gray-600 disabled:opacity-40"
               >
                 Default
               </button>
             </div>
             <p className="mt-1.5 text-xs text-ios-gray-500">
-              {startTime
-                ? 'This shift only. Everything else keeps the Settings time.'
+              {keepTimes || (keepTypes && !startTime)
+                ? 'Each shift keeps its own start time unless you choose a new one.'
+                : startTime
+                ? 'The selected shifts will use this start time.'
                 : `Starts at ${clockLabel(fallback)}, the ${shift === 'PM' ? 'PM' : 'AM'} time from Settings.`}
             </p>
+            {initial.mixedTime && timeChosen && (
+              <button type="button" className="min-h-[44px] text-sm font-semibold text-teal-700"
+                onClick={() => { setTimeChosen(false); setStartTime(''); setIssue(''); }}>
+                Keep original start times
+              </button>
+            )}
           </div>
         </div>
 
         <div className="px-4 py-3 border-t border-ios-gray-200">
+          {issue && <p role="alert" className="mb-3 text-sm text-red-700 whitespace-pre-line">{issue}</p>}
           <button
+            disabled={!date}
             onClick={save}
-            className="w-full min-h-[48px] rounded-xl bg-teal-600 text-white font-semibold"
+            className="w-full disabled:opacity-50 min-h-[48px] rounded-xl bg-teal-600 text-white font-semibold"
           >
             Save Shift
           </button>

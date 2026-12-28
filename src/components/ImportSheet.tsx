@@ -3,7 +3,9 @@ import { useApp } from '../store/AppContext';
 import { emptyPhaseBudgets } from '../lib/budgets';
 import { formatDateLabel } from '../lib/dateUtils';
 import { parseIcs } from '../lib/icsImport';
-import { applyImport } from '../lib/applyImport';
+import { importTargetIssue, prepareScheduleImport } from '../lib/applyImport';
+import { can } from '../lib/access';
+import { staffingSummary } from '../lib/staffing';
 import type { ImportResult, ImportedShift, ShiftSlot } from '../lib/scheduleImport';
 import type { Project, ProjectInputs } from '../types';
 
@@ -63,6 +65,8 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
   // its own project cannot damage work that is already there, and merging into
   // an existing plan should be something chosen, not something defaulted into.
   const [target, setTarget] = useState<'new' | string>('new');
+  const existing = openProjects.find((p) => p.id === target);
+  const targetIssue = target === 'new' ? null : importTargetIssue(existing, state.scheduleDrafts);
   const [newName, setNewName] = useState('');
   const [outcome, setOutcome] = useState<{ added: number; skipped: number; name: string } | null>(null);
 
@@ -94,12 +98,14 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
   }
 
   function update(id: string, patch: Partial<Row>) {
+    setError(null);
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }
 
   function runImport() {
     const chosen = rows.filter((r) => r.include);
-    if (chosen.length === 0) return;
+    if (chosen.length === 0 || !can(state.access.level, 'editSchedule')) return;
+    setError(null);
 
     let project: Project;
     if (target === 'new') {
@@ -110,20 +116,25 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
         inputs: createImportedInputs(newName.trim() || 'Imported project'),
         schedule: null,
       };
-      dispatch({ type: 'CREATE_PROJECT', project });
     } else {
-      const found = state.projects.find((p) => p.id === target);
-      if (!found) return;
-      project = found;
+      if (!existing) return;
+      project = existing;
     }
 
-    const { project: updated, skipped } = applyImport(
-      project,
-      chosen,
-      state.phaseTemplates,
-      state.teamMembers
-    );
-    dispatch({ type: 'REPLACE_PROJECT', project: updated });
+    let prepared;
+    try {
+      prepared = prepareScheduleImport(state, project, chosen);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Cannot add the selected shifts. Review the import and try again.');
+      return;
+    }
+    const { project: updated, skipped } = prepared;
+    if (updated !== project) {
+      if (updated.schedule && staffingSummary(updated.schedule).overMax &&
+          !window.confirm('This schedule exceeds a weekly hour limit. Import it with the warning?')) return;
+      if (target === 'new') dispatch({ type: 'CREATE_PROJECT', project: updated });
+      else dispatch({ type: 'REPLACE_PROJECT', project: updated });
+    }
     dispatch({ type: 'SET_ACTIVE_PROJECT', id: updated.id });
     // Creating a project jumps to its Input tab, which would unmount this sheet
     // mid-import and swallow the summary. Stay put until Done is pressed.
@@ -285,15 +296,17 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
               </p>
               <select
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
+                onChange={(e) => { setTarget(e.target.value); setError(null); }}
                 aria-label="Import into"
                 className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 bg-white px-3 text-base text-teal-900"
               >
                 <option value="new">New project</option>
+                {target !== 'new' && !existing && <option disabled value={target}>Project unavailable</option>}
                 {openProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} disabled={!!importTargetIssue(p, state.scheduleDrafts)}>
                     {p.inputs.clientName || 'Untitled'}
-                    {p.schedule ? ' (adds to its schedule)' : ''}
+                    {p.inputs.scheduleLocked ? ' (locked)' : state.scheduleDrafts[p.id] ? ' (unsaved schedule)' :
+                      p.schedule ? ' (adds to its schedule)' : ''}
                   </option>
                 ))}
               </select>
@@ -307,9 +320,12 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
                 className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 bg-white px-3 text-base text-teal-900"
               />
             )}
+            {(targetIssue || error) && (
+              <p role="alert" className="text-red-700 text-sm max-h-24 overflow-y-auto whitespace-pre-line">{targetIssue || error}</p>
+            )}
             <button
               onClick={runImport}
-              disabled={includedCount === 0}
+              disabled={includedCount === 0 || !!targetIssue || !can(state.access.level, 'editSchedule')}
               className="w-full py-3 rounded-xl bg-teal-600 text-white font-semibold min-h-[48px] disabled:opacity-40"
             >
               Import {includedCount} Shift{includedCount === 1 ? '' : 's'}

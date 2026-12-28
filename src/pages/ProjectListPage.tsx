@@ -1,3 +1,6 @@
+import { reviewStaffing } from '../lib/staffing';
+import { bookingContext } from '../lib/scheduleTransactions';
+import { StaffingStatus } from '../components/StaffingStatus';
 import React, { useState } from 'react';
 import { useApp } from '../store/AppContext';
 import { emptyPhaseBudgets } from '../lib/budgets';
@@ -82,7 +85,8 @@ export function ProjectListPage() {
     return (
       <ProjectCard
         key={project.id}
-        project={project}
+        project={project.schedule && project.inputs.status !== 'archived'
+          ? reviewStaffing(project, state.teamMembers, bookingContext(state, project.id)) : project}
         onSelect={() => handleSelectProject(project)}
         onDelete={can(level, 'deleteProjects') ? (e) => handleDeleteProject(project.id, e) : null}
         isDeleting={deletingId === project.id}
@@ -212,11 +216,12 @@ function ProjectCard({
             </div>
           </div>
 
+          {schedule && inputs.status !== 'archived' && <div className="mt-2"><StaffingStatus schedule={schedule} /></div>}
           {schedule && (
             <div className="mt-2 pt-2 border-t border-ios-gray-100 flex items-center gap-3 text-xs text-ios-gray-600">
               <span>{schedule.totalScheduledHours}h scheduled</span>
               <span>·</span>
-              <span>{Math.round(schedule.percentScheduled)}% of budget</span>
+              <span>{schedule.status === 'NO BUDGET SET' ? 'No budget set' : Math.round(schedule.percentScheduled) + '% of budget'}</span>
             </div>
           )}
         </div>

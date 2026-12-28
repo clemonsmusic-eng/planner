@@ -17,7 +17,9 @@ import { shiftTimeRange } from '../lib/dateUtils';
 import { startTimeLookup } from '../lib/shiftStartTimes';
 import { DragGhost, useShiftDrag, type DragPayload } from '../components/ScheduleCalendar';
 import { ShiftEditSheet, type ShiftEditValues } from '../components/ShiftEditSheet';
-import { applyShiftEdit } from '../lib/applyShiftEdit';
+import { bookingContext, checkedEdit } from '../lib/scheduleTransactions';
+import { staffingSummary } from '../lib/staffing';
+import { applyShiftEdit, shiftEditIssue } from '../lib/applyShiftEdit';
 import { can } from '../lib/access';
 import { useIsWideLayout } from '../lib/useMediaQuery';
 import type { Project, TeamMember, ExperienceLevel, ShiftTimeSettings } from '../types';
@@ -37,6 +39,7 @@ interface CalendarJob {
   phaseId: string;
   phaseName: string;
   shift: 'AM' | 'PM' | 'Full Day';
+  entryIds: string[];
   memberIds: string[];
   memberNames: string[];
   memberExperiences: Array<ExperienceLevel | null>;
@@ -116,6 +119,7 @@ function buildJobs(projects: Project[], teamMemberMap: Map<string, TeamMember>):
             phaseId: entry.phaseId,
             phaseName: entry.phaseName,
             shift: entry.shift,
+            entryIds: [],
             memberIds: [],
             memberNames: [],
             memberExperiences: [],
@@ -134,6 +138,7 @@ function buildJobs(projects: Project[], teamMemberMap: Map<string, TeamMember>):
           });
         }
         const job = groups.get(key)!;
+        job.entryIds.push(entry.id);
         if (entry.assignedMember && !job.memberIds.includes(entry.assignedMember)) {
           job.memberIds.push(entry.assignedMember);
           if (entry.assignedMemberName) job.memberNames.push(entry.assignedMemberName);
@@ -230,51 +235,6 @@ function JobCard({
         </div>
       </div>
     </div>
-  );
-}
-
-// ─── Conflict Dialog ──────────────────────────────────────────────────────────
-
-function ConflictDialog({
-  issues,
-  onKeep,
-  onRevert,
-}: {
-  issues: string[];
-  onKeep: () => void;
-  onRevert: () => void;
-}) {
-  return (
-    <>
-      <div className="fixed inset-0 z-[60] bg-black/50" />
-      <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-50 bg-white rounded-2xl shadow-2xl p-6">
-        <div className="flex items-center gap-2 mb-3">
-          <span className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center flex-shrink-0">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5 text-amber-600">
-              <path fillRule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
-            </svg>
-          </span>
-          <h3 className="font-bold text-teal-900">Schedule Conflict Detected</h3>
-        </div>
-        <p className="text-sm text-ios-gray-600 mb-3">Moving this shift created the following issues:</p>
-        <ul className="space-y-1 mb-5">
-          {issues.slice(0, 5).map((issue, i) => (
-            <li key={i} className="text-xs text-red-600 flex items-start gap-1.5">
-              <span className="w-1.5 h-1.5 bg-red-500 rounded-full mt-1 flex-shrink-0" />
-              {issue}
-            </li>
-          ))}
-        </ul>
-        <div className="flex gap-3">
-          <button onClick={onRevert} className="flex-1 py-3 rounded-xl border border-ios-gray-300 text-teal-900 font-semibold text-sm">
-            Revert
-          </button>
-          <button onClick={onKeep} className="flex-1 py-3 rounded-xl bg-teal-600 text-white font-semibold text-sm">
-            Keep Change
-          </button>
-        </div>
-      </div>
-    </>
   );
 }
 
@@ -1091,7 +1051,7 @@ function FilterSheet({
 // ─── Calendar Page ─────────────────────────────────────────────────────────────
 
 export function CalendarPage() {
-  const { state, dispatch, movePhaseDate } = useApp();
+  const { state, dispatch } = useApp();
   // The month is what people open the calendar to see — where the jobs sit
   // against each other across weeks, not what is on today.
   const [view, setView] = useState<CalendarView>('month');
@@ -1124,8 +1084,6 @@ export function CalendarPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [dragJob, setDragJob] = useState<CalendarJob | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
-  const [conflictInfo, setConflictInfo] = useState<{ job: CalendarJob; newDate: string; issues: string[] } | null>(null);
-
   const colorMap = useMemo(() => buildColorMap(state.projects), [state.projects]);
   const teamMemberMap = useMemo(() => new Map(state.teamMembers.map((m) => [m.id, m])), [state.teamMembers]);
   const allJobs   = useMemo(() => buildJobs(state.projects, teamMemberMap), [state.projects, teamMemberMap]);
@@ -1192,57 +1150,44 @@ export function CalendarPage() {
     moveJob(payload.projectId, payload.phaseId!, payload.date, toDate);
   });
 
-  /** Re-date one shift, and say so if the move made a mess of the day. */
-  function moveJob(projectId: string, phaseId: string, fromDate: string, toDate: string) {
-    if (fromDate === toDate) return;
-    const project = state.projects.find((p) => p.id === projectId);
-    if (!project || project.inputs.status === 'archived') return;
-    const newSchedule = movePhaseDate(projectId, phaseId, fromDate, toDate);
-    const newDay = newSchedule.days.find((d) => d.date === toDate);
-    const issues = (newDay?.entries ?? [])
-      .filter((e) => e.phaseId === phaseId && (e.status === 'conflict' || e.status === 'needs-assignment' || e.status === 'over-max'))
-      .flatMap((e) => (e.warnings.length > 0 ? e.warnings : [`${e.assignedMemberName ?? 'Unassigned'}: ${e.status}`]));
-    if (issues.length > 0) {
-      const job = allJobs.find((j) => j.projectId === projectId && j.phaseId === phaseId && j.date === fromDate);
-      if (job) setConflictInfo({ job, newDate: toDate, issues });
+  // The calendar commits directly. Check the destination and current bookings
+  // before writing so an invalid move never needs a second write to undo it.
+  function saveCalendarEdit(job: CalendarJob, values: ShiftEditValues): string | null {
+    const project = state.projects.find(p => p.id === job.projectId);
+    if (!canEdit || !project || project.inputs.status === 'archived') return 'This project cannot be edited here.';
+    if (state.scheduleDrafts[project.id]) return 'Save or discard this project’s schedule draft before editing the calendar.';
+    const issue = shiftEditIssue(project, job, values);
+    if (issue) return issue;
+    const next = applyShiftEdit(project, job, values, state.teamMembers, bookingContext(state, project.id));
+    if (next === project) return null;
+    try {
+      const ready = checkedEdit(state, project, next);
+      if (ready.schedule && staffingSummary(ready.schedule).overMax &&
+          !window.confirm('This change exceeds a weekly hour limit. Save it with the warning?')) return 'No changes saved.';
+      dispatch({ type: 'SAVE_PLANS', changes: [ready] });
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Unable to update this shift.';
     }
   }
 
-  /**
-   * The edit window, opened from a shift on the calendar.
-   *
-   * Applied and kept, rather than held as a draft the way the Schedule tab
-   * does. That draft exists because a mis-tap there was already saved before
-   * anyone noticed; this arrives through a dialog with a Save button on it, so
-   * there is nothing to protect against — and a draft left behind on a project
-   * the person is not looking at would be worse.
-   */
+  function moveJob(projectId: string, phaseId: string, fromDate: string, toDate: string) {
+    if (fromDate === toDate) return;
+    const job = allJobs.find(j => j.projectId === projectId && j.phaseId === phaseId && j.date === fromDate);
+    if (!job) return;
+    const problem = saveCalendarEdit(job, { date: toDate, shift: job.shift, startTime: job.startTime ?? null, entryIds: job.entryIds });
+    if (problem) window.alert(problem);
+  }
+
   function applyEditorValues(values: ShiftEditValues) {
     if (!editing) return;
-    const project = state.projects.find((p) => p.id === editing.projectId);
-    if (!project) return;
-    const next = applyShiftEdit(
-      project,
-      { date: editing.date, phaseId: editing.phaseId },
-      values,
-      state.teamMembers
-    );
-    if (next !== project) dispatch({ type: 'REPLACE_PROJECT', project: next });
+    const problem = saveCalendarEdit(editing, values);
+    if (problem) return problem;
     setEditing(null);
   }
 
   function handleDayDrop(dateStr: string) {
-    if (!dragJob || dragJob.date === dateStr || dragJob.isArchived) {
-      setDragJob(null);
-      setDragOverDate(null);
-      return;
-    }
-    const newSchedule = movePhaseDate(dragJob.projectId, dragJob.phaseId, dragJob.date, dateStr);
-    const newDay = newSchedule.days.find((d) => d.date === dateStr);
-    const issues = (newDay?.entries ?? [])
-      .filter((e) => e.phaseId === dragJob.phaseId && (e.status === 'conflict' || e.status === 'needs-assignment' || e.status === 'over-max'))
-      .flatMap((e) => e.warnings.length > 0 ? e.warnings : [`${e.assignedMemberName ?? 'Unassigned'}: ${e.status}`]);
-    if (issues.length > 0) setConflictInfo({ job: dragJob, newDate: dateStr, issues });
+    if (dragJob && !dragJob.isArchived) moveJob(dragJob.projectId, dragJob.phaseId, dragJob.date, dateStr);
     setDragJob(null);
     setDragOverDate(null);
   }
@@ -1461,21 +1406,10 @@ export function CalendarPage() {
         <ShiftEditSheet
           title={`Edit ${editing.phaseName}`}
           subtitle={`${editing.projectName} · ${format(new Date(`${editing.date}T12:00:00`), 'EEE, MMM d')}`}
-          initial={{ shift: editing.shift, date: editing.date, startTime: editing.startTime ?? null }}
+          initial={{ entryIds: editing.entryIds, shift: editing.shift, date: editing.date, startTime: editing.startTime ?? null }}
           shiftTimes={state.shiftTimes}
           onApply={applyEditorValues}
           onClose={() => setEditing(null)}
-        />
-      )}
-
-      {conflictInfo && (
-        <ConflictDialog
-          issues={conflictInfo.issues}
-          onKeep={() => setConflictInfo(null)}
-          onRevert={() => {
-            movePhaseDate(conflictInfo.job.projectId, conflictInfo.job.phaseId, conflictInfo.newDate, conflictInfo.job.date);
-            setConflictInfo(null);
-          }}
         />
       )}
 

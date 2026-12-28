@@ -4,14 +4,15 @@ import React, {
   useReducer,
   useEffect,
   useMemo,
+  useState,
   type ReactNode,
 } from 'react';
-import { DEFAULT_PASSCODES, fallbackTab } from '../lib/access';
+import { can, DEFAULT_PASSCODES, fallbackTab } from '../lib/access';
 import { canOpenPage } from '../lib/pageAccess';
 import { useAuth, clampToCeiling } from './AuthContext';
 import { isRemoteEnabled } from '../lib/supabase';
 import { onRemoteChange, start as startSync, stop as stopSync } from '../lib/sync/engine';
-import type { AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, ScheduleResult, PhaseTemplate, ListCategory, AvailabilitySlot, AuctionAppSettings, ProjectStatus, RoleType, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ShiftNote, ServiceCategory, LoggedHours } from '../types';
+import type { AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, PhaseTemplate, ListCategory, AuctionAppSettings, ProjectStatus, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ShiftNote, ServiceCategory, LoggedHours } from '../types';
 import {
   loadProjects, saveProjects,
   loadTeamMembers, saveTeamMembers,
@@ -26,11 +27,11 @@ import {
   loadAccess, saveAccess, type AccessState,
   loadCrmContacts, saveCrmContacts,
 } from '../lib/storage';
-import { generateSchedule, type ExternalBookings } from '../lib/scheduling';
+import { prepareSchedules, samePlanningState } from '../lib/scheduleTransactions';
+import { ScheduleReview } from '../components/ScheduleReview';
 import { normalizeChecklist, EMPTY_ITEM_STATE } from '../lib/checklist';
 import { normalizeDocuments, allFileIds } from '../lib/documents';
 import { deleteFile } from '../lib/fileStore';
-import { applyScheduleEdit } from '../lib/scheduleEdits';
 
 // ─── Actions ──────────────────────────────────────────────────────────────────
 
@@ -39,10 +40,8 @@ type Action =
   | { type: 'SET_PROJECT_LIST_FILTER'; filter: ProjectStatus | 'all' }
   | { type: 'SET_ACTIVE_PROJECT'; id: string | null }
   | { type: 'CREATE_PROJECT'; project: Project }
-  | { type: 'UPDATE_PROJECT'; id: string; inputs: ProjectInputs }
   | { type: 'DELETE_PROJECT'; id: string }
-  | { type: 'SET_SCHEDULE'; id: string; schedule: ScheduleResult }
-  | { type: 'SET_OVERRIDE'; id: string; inputs: ProjectInputs; schedule: ScheduleResult }
+  | { type: 'SAVE_PLANS'; changes: Project[] }
   | { type: 'UPDATE_TEAM_MEMBERS'; members: TeamMember[] }
   | { type: 'UPDATE_LISTS'; lists: ListCategory[] }
   | { type: 'UPDATE_PHASE_TEMPLATES'; phaseTemplates: PhaseTemplate[] }
@@ -51,20 +50,13 @@ type Action =
   | { type: 'UPDATE_CHECKLIST'; id: string; checklist: ProjectChecklist }
   | { type: 'LOAD_STATE'; state: Partial<AppState> }
   | { type: 'SET_LOCK'; projectId: string; which: 'inputs' | 'schedule'; locked: boolean }
-  | { type: 'MOVE_PHASE_DATE'; id: string; phaseId: string; originalDate: string; newDate: string }
-  | { type: 'UPDATE_SCHEDULE_ENTRY'; projectId: string; entryId: string; memberId: string | null; memberName: string | null }
-  | { type: 'ADD_SCHEDULE_ROLE'; projectId: string; date: string; phaseId: string; role: RoleType }
-  | { type: 'REMOVE_SCHEDULE_ROLE'; projectId: string; entryId: string }
-  | { type: 'ADD_SHIFT'; projectId: string; shift: NewShift }
-  | { type: 'REMOVE_SHIFT'; projectId: string; date: string; phaseId: string }
-  | { type: 'SET_SHIFT_HOURS'; projectId: string; date: string; phaseId: string; hours: number }
   | { type: 'UPDATE_DOCUMENTS'; projectId: string; documents: ProjectDocuments }
   | { type: 'UPDATE_SUPPLIES'; supplies: SupplyItem[] }
   | { type: 'UPDATE_SUPPLY_CATEGORIES'; categories: string[]; supplies?: SupplyItem[] }
   | { type: 'UPDATE_SHIFT_TIMES'; times: ShiftTimeSettings }
   | { type: 'UPDATE_SERVICES'; services: ServiceCategory[] }
-  | { type: 'SET_SCHEDULE_DRAFT'; project: Project | null }
-  | { type: 'COMMIT_SCHEDULE_DRAFT' }
+  | { type: 'SET_SCHEDULE_DRAFT'; project: Project }
+  | { type: 'DISCARD_DRAFT'; id: string }
   /** Swap a project wholesale — what an import produces is a whole project. */
   | { type: 'REPLACE_PROJECT'; project: Project }
   | { type: 'SET_ACCESS'; access: AccessState }
@@ -95,16 +87,6 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, projects, activeProjectId: action.project.id, activeTab: 'inputs' };
     }
 
-    case 'UPDATE_PROJECT': {
-      const projects = state.projects.map((p) =>
-        p.id === action.id
-          ? { ...p, inputs: action.inputs, updatedAt: new Date().toISOString(), schedule: null }
-          : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
     case 'DELETE_PROJECT': {
       // Drop the project's attachment blobs too — the metadata goes with the
       // project, but the bytes live in IndexedDB and would otherwise be orphaned.
@@ -118,25 +100,18 @@ function reducer(state: AppState, action: Action): AppState {
         state.activeProjectId === action.id
           ? (projects[0]?.id ?? null)
           : state.activeProjectId;
-      return { ...state, projects, activeProjectId: newActive };
+      const scheduleDrafts = { ...state.scheduleDrafts };
+      delete scheduleDrafts[action.id];
+      return { ...state, projects, activeProjectId: newActive, scheduleDrafts };
     }
 
-    case 'SET_SCHEDULE': {
-      const projects = state.projects.map((p) =>
-        p.id === action.id ? { ...p, schedule: action.schedule } : p
-      );
+    case 'SAVE_PLANS': {
+      const changed = new Map(action.changes.map(p => [p.id, p]));
+      const projects = state.projects.map(p => changed.get(p.id) ?? p);
+      const scheduleDrafts = { ...state.scheduleDrafts };
+      for (const id of changed.keys()) delete scheduleDrafts[id];
       saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    case 'SET_OVERRIDE': {
-      const projects = state.projects.map((p) =>
-        p.id === action.id
-          ? { ...p, inputs: action.inputs, schedule: action.schedule, updatedAt: new Date().toISOString() }
-          : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
+      return { ...state, projects, scheduleDrafts };
     }
 
     case 'UPDATE_TEAM_MEMBERS': {
@@ -196,78 +171,6 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, projects };
     }
 
-    case 'MOVE_PHASE_DATE': {
-      const projects = state.projects.map((p) => {
-        if (p.id !== action.id) return p;
-        const existing = p.inputs.phaseDateMoves ?? [];
-        // Replace any prior move for this phaseId+originalDate or add new
-        const filtered = existing.filter(
-          (m) => !(m.phaseId === action.phaseId && m.originalDate === action.originalDate)
-        );
-        const phaseDateMoves = [
-          ...filtered,
-          { id: crypto.randomUUID(), phaseId: action.phaseId, originalDate: action.originalDate, newDate: action.newDate },
-        ];
-        return { ...p, inputs: { ...p.inputs, phaseDateMoves }, updatedAt: new Date().toISOString() };
-      });
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    case 'UPDATE_SCHEDULE_ENTRY': {
-      const projects = state.projects.map((p) =>
-        p.id === action.projectId ? applyScheduleEdit(p, { kind: 'assignMember', entryId: action.entryId, memberId: action.memberId, memberName: action.memberName }, state.teamMembers) : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    case 'ADD_SCHEDULE_ROLE': {
-      const projects = state.projects.map((p) =>
-        p.id === action.projectId ? applyScheduleEdit(p, { kind: 'addRole', date: action.date, phaseId: action.phaseId, role: action.role }, state.teamMembers) : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    case 'ADD_SHIFT': {
-      const projects = state.projects.map((p) =>
-        p.id === action.projectId ? applyScheduleEdit(p, { kind: 'addShift', shift: action.shift }, state.teamMembers) : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    /** Drops one phase's whole crew from one day, leaving other shifts alone. */
-    case 'REMOVE_SHIFT': {
-      const projects = state.projects.map((p) =>
-        p.id === action.projectId ? applyScheduleEdit(p, { kind: 'removeShift', date: action.date, phaseId: action.phaseId }, state.teamMembers) : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    case 'REMOVE_SCHEDULE_ROLE': {
-      const projects = state.projects.map((p) =>
-        p.id === action.projectId ? applyScheduleEdit(p, { kind: 'removeRole', entryId: action.entryId }, state.teamMembers) : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    /**
-     * Hours for one shift, applied to every role on it — the figure is hours
-     * per person, which is what the generator assigns and what the man-hour
-     * totals are built from.
-     */
-    case 'SET_SHIFT_HOURS': {
-      const projects = state.projects.map((p) =>
-        p.id === action.projectId ? applyScheduleEdit(p, { kind: 'setHours', date: action.date, phaseId: action.phaseId, hours: action.hours }, state.teamMembers) : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
     case 'UPDATE_DOCUMENTS': {
       const projects = state.projects.map((p) =>
         p.id === action.projectId
@@ -316,10 +219,19 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, projects };
     }
 
-    case 'SET_SCHEDULE_DRAFT':
-      return { ...state, scheduleDraft: action.project };
+    case 'SET_SCHEDULE_DRAFT': {
+      const { id } = action.project;
+      const stored = state.projects.find(p => p.id === id);
+      if (!stored || stored.inputs.scheduleLocked) return state;
+      const base = state.scheduleDrafts[id]?.base ?? stored;
+      return { ...state, scheduleDrafts: { ...state.scheduleDrafts, [id]: { base, edited: action.project } } };
+    }
+    case 'DISCARD_DRAFT': {
+      const scheduleDrafts = { ...state.scheduleDrafts };
+      delete scheduleDrafts[action.id];
+      return { ...state, scheduleDrafts };
+    }
 
-    /** Write the draft over its project — the only path from draft to stored. */
     case 'UPDATE_CRM_CONTACTS': {
       saveCrmContacts(action.contacts);
       return { ...state, crmContacts: action.contacts };
@@ -339,16 +251,6 @@ function reducer(state: AppState, action: Action): AppState {
       const projects = state.projects.map((p) => (p.id === action.project.id ? action.project : p));
       saveProjects(projects);
       return { ...state, projects };
-    }
-
-    case 'COMMIT_SCHEDULE_DRAFT': {
-      const draft = state.scheduleDraft;
-      if (!draft) return state;
-      const projects = state.projects.map((p) =>
-        p.id === draft.id ? { ...draft, updatedAt: new Date().toISOString() } : p
-      );
-      saveProjects(projects);
-      return { ...state, projects, scheduleDraft: null };
     }
 
     case 'UPDATE_SERVICES': {
@@ -383,7 +285,7 @@ const initialState: AppState = {
   shiftTimes: DEFAULT_SHIFT_TIMES,
   services: [],
   crmContacts: [],
-  scheduleDraft: null,
+  scheduleDrafts: {},
   access: { level: 'team', passcodes: DEFAULT_PASSCODES },
 };
 
@@ -393,9 +295,7 @@ interface AppContextValue {
   state: AppState;
   dispatch: React.Dispatch<Action>;
   activeProject: Project | null;
-  generateAndSaveSchedule: (projectId: string, inputsOverride?: ProjectInputs) => void;
-  setShiftOverride: (projectId: string, date: string, shift: AvailabilitySlot | null) => void;
-  movePhaseDate: (projectId: string, phaseId: string, originalDate: string, newDate: string) => ScheduleResult;
+  generateAndSaveSchedule: (projectId: string, inputsOverride?: ProjectInputs, batch?: boolean) => Promise<boolean>;
   toggleChecklistItem: (projectId: string, itemId: string) => void;
   setChecklistDueDate: (projectId: string, itemId: string, date: string | null) => void;
   setChecklistNote: (projectId: string, itemId: string, note: string) => void;
@@ -405,7 +305,6 @@ interface AppContextValue {
   resetChecklistProgress: (projectId: string) => void;
   updateDocuments: (projectId: string, fn: (docs: ProjectDocuments) => ProjectDocuments) => void;
   setShiftNote: (projectId: string, phaseId: string, date: string, note: string) => void;
-  planFrom: (projectId: string, inputs: ProjectInputs) => ScheduleResult;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -466,94 +365,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const activeProject =
     state.projects.find((p) => p.id === state.activeProjectId) ?? null;
 
-  /**
-   * Build a map of memberId → dateStr → shift for all projects that have
-   * higher scheduling priority than `projectId` (earlier createdAt).
-   * These bookings are treated as immovable when generating the target project's schedule.
-   */
-  function buildExternalBookings(projectId: string): ExternalBookings {
-    const sorted = [...state.projects].sort(
-      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    );
-    const targetIdx = sorted.findIndex((p) => p.id === projectId);
-    const priorProjects = targetIdx > 0 ? sorted.slice(0, targetIdx) : [];
+  const [review, setReview] = useState<{
+    source: AppState;
+    prepared: ReturnType<typeof prepareSchedules>;
+    resolve: (applied: boolean) => void;
+  } | null>(null);
 
-    const bookings: ExternalBookings = {};
-    for (const prior of priorProjects) {
-      if (!prior.schedule) continue;
-      for (const day of prior.schedule.days) {
-        for (const entry of day.entries) {
-          if (!entry.assignedMember) continue;
-          if (!bookings[entry.assignedMember]) bookings[entry.assignedMember] = {};
-          const cur = bookings[entry.assignedMember][entry.date];
-          if (!cur) {
-            bookings[entry.assignedMember][entry.date] = entry.shift;
-          } else if (cur !== entry.shift) {
-            // AM + PM on same day = Full Day booked
-            bookings[entry.assignedMember][entry.date] = 'Full Day';
-          }
-        }
+  async function generateAndSaveSchedule(projectId: string, inputsOverride?: ProjectInputs, batch = false): Promise<boolean> {
+    if (!can(access.level, 'editSchedule') || review) return false;
+    try {
+      const prepared = prepareSchedules(state, projectId, inputsOverride, batch);
+      if (prepared.preview.length > 0) {
+        return await new Promise<boolean>((resolve) => setReview({ source: state, prepared, resolve }));
       }
+      dispatch({ type: 'SAVE_PLANS', changes: prepared.changes });
+      return true;
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Unable to generate this schedule. No plans were changed.');
+      return false;
     }
-    return bookings;
   }
 
-  /**
-   * `state` here is the closure from the render that handed this function out,
-   * so a caller that has just edited the inputs would otherwise generate from
-   * the previous ones — every save landing a plan one edit behind. Callers
-   * holding fresh inputs pass them in rather than racing the dispatch.
-   */
-  function generateAndSaveSchedule(projectId: string, inputsOverride?: ProjectInputs) {
-    const project = state.projects.find((p) => p.id === projectId);
-    if (!project && !inputsOverride) return;
-    const inputs = inputsOverride ?? project!.inputs;
-    if (inputs.fromCompletedHistory && inputs.status === 'archived' && !project?.schedule) return;
-    const extBookings = buildExternalBookings(projectId);
-    const schedule = generateSchedule(inputs, state.teamMembers, state.phaseTemplates, state.lists, extBookings, state.auctionSettings);
-    dispatch({ type: 'SET_SCHEDULE', id: projectId, schedule });
-  }
-
-  /**
-   * Generate a plan from inputs without storing it. The Schedule tab's draft
-   * needs this for the two edits that re-run the generator — moving a shift's
-   * date and overriding a day's shift — since neither can go through the store
-   * until Save.
-   */
-  function planFrom(projectId: string, inputs: ProjectInputs): ScheduleResult {
-    const extBookings = buildExternalBookings(projectId);
-    return generateSchedule(inputs, state.teamMembers, state.phaseTemplates, state.lists, extBookings, state.auctionSettings);
-  }
-
-  function setShiftOverride(projectId: string, date: string, shift: AvailabilitySlot | null) {
-    const project = state.projects.find((p) => p.id === projectId);
-    if (!project || !date) return;
-    const filtered = project.inputs.dateOverrides.filter((o) => o.date !== date);
-    const dateOverrides = shift
-      ? [...filtered, { id: crypto.randomUUID(), date, shift, reason: 'Manual override' }]
-      : filtered;
-    const inputs = { ...project.inputs, dateOverrides };
-    const extBookings = buildExternalBookings(projectId);
-    const schedule = generateSchedule(inputs, state.teamMembers, state.phaseTemplates, state.lists, extBookings, state.auctionSettings);
-    dispatch({ type: 'SET_OVERRIDE', id: projectId, inputs, schedule });
-  }
-
-  function movePhaseDate(projectId: string, phaseId: string, originalDate: string, newDate: string): ScheduleResult {
-    const project = state.projects.find((p) => p.id === projectId);
-    if (!project) throw new Error('Project not found');
-    const existing = project.inputs.phaseDateMoves ?? [];
-    const filtered = existing.filter(
-      (m) => !(m.phaseId === phaseId && m.originalDate === originalDate)
-    );
-    const phaseDateMoves = [
-      ...filtered,
-      { id: crypto.randomUUID(), phaseId, originalDate, newDate },
-    ];
-    const inputs = { ...project.inputs, phaseDateMoves };
-    const extBookings = buildExternalBookings(projectId);
-    const schedule = generateSchedule(inputs, state.teamMembers, state.phaseTemplates, state.lists, extBookings, state.auctionSettings);
-    dispatch({ type: 'SET_OVERRIDE', id: projectId, inputs, schedule });
-    return schedule;
+  function finishReview(apply: boolean) {
+    if (!review) return;
+    setReview(null);
+    if (apply && (!can(access.level, 'editSchedule') || !samePlanningState(review.source, state))) {
+      window.alert('Planner data changed during review. Rebuild the preview before saving.');
+      apply = false;
+    }
+    if (apply) dispatch({ type: 'SAVE_PLANS', changes: review.prepared.changes });
+    review.resolve(apply);
   }
 
   // ── Checklist mutations ─────────────────────────────────────────────────────
@@ -660,13 +501,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider
       value={{
-        state: guarded, dispatch, activeProject, generateAndSaveSchedule, setShiftOverride, movePhaseDate,
+        state: guarded, dispatch, activeProject, generateAndSaveSchedule,
         toggleChecklistItem, setChecklistDueDate, setChecklistNote,
         addChecklistItem, removeChecklistItem, restoreChecklistItems, resetChecklistProgress,
-        updateDocuments, setShiftNote, planFrom,
+        updateDocuments, setShiftNote,
       }}
     >
       {children}
+      {review && <ScheduleReview preview={review.prepared.preview} onFinish={finishReview} />}
     </AppContext.Provider>
   );
 }

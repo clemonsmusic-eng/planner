@@ -111,6 +111,8 @@ export interface PhaseDateMove {
  * the generated schedule, so regenerating the plan keeps it.
  */
 export interface ManualShift {
+  shiftId?: string;
+  entryIds?: string[];
   date: string;
   phaseId: string;
   phaseName: string;
@@ -153,6 +155,7 @@ export interface ShiftNote {
 
 /** A generator-placed shift the user deleted, likewise remembered across regeneration. */
 export interface RemovedShift {
+  shiftId?: string;
   date: string;
   phaseId: string;
 }
@@ -265,6 +268,16 @@ export interface ProjectInputs {
   isLocked?: boolean;
   scheduleLocked?: boolean;
   phaseDateMoves?: PhaseDateMove[];
+  shiftEdits?: {
+    date: string;
+    phaseId: string;
+    shiftId: string;
+    entryIds?: string[];
+    hours?: number;
+    shift?: ScheduleEntry['shift'];
+    roles?: RoleType[];
+    assigned?: (string | null)[];
+  }[];
   /** Hand edits to the shift list, replayed whenever the plan regenerates. */
   addedShifts?: ManualShift[];
   removedShifts?: RemovedShift[];
@@ -292,6 +305,7 @@ export interface ShiftTimeSettings {
 export type AssignmentStatus = 'assigned' | 'needs-assignment' | 'over-max' | 'conflict';
 
 export interface ScheduleEntry {
+  shiftId?: string;
   id: string;
   date: string; // ISO date string
   phaseName: string;
@@ -337,7 +351,7 @@ export interface ScheduleResult {
   totalScheduledHours: number;
   remainingHours: number;
   percentScheduled: number;
-  status: 'ON TRACK' | 'OVER BUDGET' | 'UNDER SCHEDULED';
+  status: 'ON TRACK' | 'OVER BUDGET' | 'UNDER SCHEDULED' | 'NO BUDGET SET';
   teamHours: TeamHoursSummary[];
   lockedPM: string | null;
   lockedAssistPM: string | null;
@@ -666,7 +680,7 @@ export interface AppState {
    * survive switching tabs, and deliberately not persisted — a draft is work in
    * progress, not a saved plan.
    */
-  scheduleDraft: Project | null;
+  scheduleDrafts: Record<string, { base: Project; edited: Project }>;
   /** Which level this device is signed in at, and the passcodes guarding them. */
   access: { level: 'admin' | 'pm' | 'team'; passcodes: { pm: string; admin: string } };
 }

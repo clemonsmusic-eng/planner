@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { mergeInputDraft } from '../lib/scheduleTransactions';
+import { validateScheduleInputs } from '../lib/scheduleValidation';
 import { useApp } from '../store/AppContext';
 import { supabase } from '../lib/supabase';
 import { Card } from '../components/Card';
@@ -128,12 +130,14 @@ function ServiceCategoryGroup({
 export function InputFormPage() {
   const { dispatch, activeProject, generateAndSaveSchedule, state } = useApp();
   const [inputs, setInputs] = useState<ProjectInputs | null>(null);
+  const baseInputs = React.useRef(activeProject?.inputs);
   const [saved, setSaved] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [showSavePrompt, setShowSavePrompt] = useState(false);
 
   useEffect(() => {
     if (activeProject) {
+      baseInputs.current = activeProject.inputs;
       setInputs({ ...activeProject.inputs });
     } else {
       setInputs(null);
@@ -283,50 +287,53 @@ export function InputFormPage() {
   })();
 
   const otherActiveUnlocked = state.projects.filter(
-    (p) => p.id !== activeProject?.id && (p.inputs.status ?? 'active') === 'active' && !p.inputs.isLocked
+    (p) => p.id !== activeProject?.id && (p.inputs.status ?? 'active') === 'active' && !p.inputs.isLocked && !p.inputs.scheduleLocked
   );
 
-  function saveAndGenerate(allProjects: boolean) {
-    if (!inputs || !activeProject || isLocked || !isFormComplete || isArchived) return;
-    /*
-     * Saving locks the inputs. Once a plan has been generated off these numbers
-     * the schedule, the checklist dates and the crew bookings all hang off them,
-     * so changing one by accident quietly invalidates the lot. The lock is the
-     * button in the header, and it covers this tab only — the Schedule tab stays
-     * editable, which is where a plan is meant to be adjusted.
-     */
-    const locked: ProjectInputs = { ...inputs, isLocked: true };
-    setInputs(locked);
-    dispatch({ type: 'UPDATE_PROJECT', id: activeProject.id, inputs: locked });
-    // Hand the edited inputs straight to the generator: waiting on the dispatch
-    // to land in state was what made a save plan the previous edit.
-    generateAndSaveSchedule(activeProject.id, locked);
-    if (allProjects) {
-      for (const p of otherActiveUnlocked) {
-        generateAndSaveSchedule(p.id);
-      }
+  function latestInputs(draft: ProjectInputs) {
+    if (!activeProject || !baseInputs.current) return null;
+    try {
+      return mergeInputDraft(baseInputs.current, draft, activeProject.inputs);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Reopen the project to review the latest values.');
+      return null;
     }
-    setSaved(true);
   }
 
-  // Preserve the existing plan when filing a job or adding historical details.
+  async function saveAndGenerate(allProjects: boolean) {
+    if (!inputs || !activeProject || isLocked || !isFormComplete || isArchived) return;
+    const latest = latestInputs(inputs);
+    if (!latest) return;
+    const locked = { ...latest, isLocked: true };
+    if (await generateAndSaveSchedule(activeProject.id, locked, allProjects)) {
+      baseInputs.current = locked;
+      setInputs(locked);
+      setSaved(true);
+    }
+  }
+
+  // Archive and status edits do not invalidate or regenerate the stored plan.
   function saveDetails(draft: ProjectInputs) {
-    if (!activeProject) return;
+    const latest = latestInputs(draft);
+    if (!activeProject || !latest) return false;
     dispatch({
       type: 'REPLACE_PROJECT',
-      project: {
-        ...activeProject,
-        inputs: { ...draft, isLocked: activeProject.inputs.isLocked, scheduleLocked: activeProject.inputs.scheduleLocked },
-        updatedAt: new Date().toISOString(),
-      },
+      project: { ...activeProject, inputs: latest, updatedAt: new Date().toISOString() },
     });
+    baseInputs.current = latest;
+    setInputs(latest);
+    return true;
   }
 
   function handleSaveAndGenerate() {
     if (!inputs || !activeProject || isLocked || !isFormComplete) return;
     if (isArchived) {
-      saveDetails(inputs);
-      setSaved(true);
+      setSaved(saveDetails(inputs));
+      return;
+    }
+    const issue = validateScheduleInputs(inputs);
+    if (issue) {
+      window.alert(issue);
       return;
     }
     if (otherActiveUnlocked.length > 0) {
@@ -338,8 +345,7 @@ export function InputFormPage() {
 
   function handleStatusChange(newStatus: 'draft' | 'active' | 'archived') {
     if (!activeProject || !inputs) return;
-    update('status', newStatus);
-    saveDetails({ ...inputs, status: newStatus });
+    if (saveDetails({ ...inputs, status: newStatus })) setSaved(false);
   }
 
   function addDateOverride() {
@@ -985,7 +991,7 @@ export function InputFormPage() {
                 onClick={() => { saveAndGenerate(true); setShowSavePrompt(false); }}
                 className="w-full py-3 rounded-xl bg-teal-600 text-white font-semibold"
               >
-                Update All Active Projects
+                Update unlocked projects
               </button>
               <button
                 onClick={() => { saveAndGenerate(false); setShowSavePrompt(false); }}

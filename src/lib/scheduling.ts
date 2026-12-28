@@ -1,10 +1,10 @@
 import { parseISO, addDays } from 'date-fns';
+import { validatePhaseDates, validateScheduleInputs } from './scheduleValidation';
 import type {
   ProjectInputs,
   ScheduleResult,
   ScheduleEntry,
   ScheduleDay,
-  TeamHoursSummary,
   SuggestedDates,
   RoleType,
   PhaseId,
@@ -20,42 +20,14 @@ import {
   toISODate,
   formatDateLabel,
   getDayOfWeekKey,
-  getWeekKey,
 } from './dateUtils';
-import { getRoleQualifiers } from './data';
+import { assignShifts, reviewedDays, scheduleTotals, type ExternalBookings } from './staffing';
 import { poolBudget, totalBudgetedHours } from './budgets';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function makeId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-/** Returns true if the member has approved time off covering this ISO date */
-function isMemberOnTimeOff(member: TeamMember, dateStr: string): boolean {
-  return (member.timeOff ?? []).some((t) => dateStr >= t.startDate && dateStr <= t.endDate);
-}
-
-/** Check whether a team member is available on a given date for a given shift type */
-function isMemberAvailableForShift(
-  member: TeamMember,
-  date: Date,
-  requiredShift: 'AM' | 'PM' | 'Full Day',
-  overrideShift?: AvailabilitySlot
-): boolean {
-  const dateStr = toISODate(date);
-  if (isMemberOnTimeOff(member, dateStr)) return false;
-
-  const dayKey = getDayOfWeekKey(date);
-  const slot: AvailabilitySlot = overrideShift ?? member.availability[dayKey];
-
-  if (slot === 'Unavailable') return false;
-  if (slot === 'Full Day') return true;
-  // At this point slot is 'AM' or 'PM'
-  if (requiredShift === 'Full Day') return false; // need full day but only have half
-  if (requiredShift === 'AM') return slot === 'AM';
-  if (requiredShift === 'PM') return slot === 'PM';
-  return false;
 }
 
 /** Determine the effective shift for a phase on a given date */
@@ -71,6 +43,7 @@ function resolveShift(
     if (dateOverrideShift === 'PM') return 'PM';
     if (dateOverrideShift === 'Full Day') return 'Full Day';
   }
+  if (phaseShift === 'Full Day') return 'Full Day';
   if (phaseShift === 'AM' || isAM) return 'AM';
   if (phaseShift === 'PM' || isPM) return 'PM';
   if (phaseShift === '8am-move-day') return 'AM';
@@ -119,8 +92,7 @@ export function deriveSuggestedDates(days: ScheduleDay[], previous: SuggestedDat
 
 // ─── Main Scheduling Function ─────────────────────────────────────────────────
 
-// memberId → dateStr → shift already committed in a prior project
-export type ExternalBookings = Record<string, Record<string, 'AM' | 'PM' | 'Full Day'>>;
+export type { ExternalBookings } from './staffing';
 
 const AUCTION_MIN_PER_LOT: Record<string, number> = { High: 13, Average: 18, Low: 25 };
 const AUCTION_PICKUP_TEAM_SIZE = 4;
@@ -157,6 +129,8 @@ export function generateSchedule(
   existingBookings: ExternalBookings = {},
   auctionSettings?: AuctionAppSettings
 ): ScheduleResult {
+  const inputIssue = validateScheduleInputs(inputs);
+  if (inputIssue) throw new Error(inputIssue);
   const {
     targetMoveDate,
     earliestStartDate,
@@ -187,45 +161,9 @@ export function generateSchedule(
 
   // ── 2. Compute suggested dates ───────────────────────────────────────────────
 
-  // Determine effective move day based on flexibility level
-  const baseMoveDayDate = parseISO(targetMoveDate);
-  let moveDayDate: Date;
-  const flexibilityLevel = inputs.flexibilityLevel ?? 'Low';
-  // Inbound moves land on the date the client is arriving — nothing to flex.
-  if (isInbound || flexibilityLevel === 'None' || teamMembers.length === 0) {
-    moveDayDate = baseMoveDayDate;
-  } else {
-    const flexDays = flexibilityLevel === 'Low' ? 1 : flexibilityLevel === 'Medium' ? 3 : 7;
-    // Generate candidate workdays: target ± flexDays workdays
-    const candidates: Date[] = [];
-    for (let offset = -flexDays; offset <= flexDays; offset++) {
-      candidates.push(offset === 0 ? new Date(baseMoveDayDate) : addWorkdays(baseMoveDayDate, offset));
-    }
-    // Score each candidate by number of available team members; prefer target date on tie
-    const targetIso = toISODate(baseMoveDayDate);
-    let bestDate = baseMoveDayDate;
-    let bestScore = -1;
-    for (const candidate of candidates) {
-      const score = teamMembers.filter(
-        (m) => m.availability[getDayOfWeekKey(candidate)] !== 'Unavailable'
-      ).length;
-      const isTarget = toISODate(candidate) === targetIso;
-      if (score > bestScore || (score === bestScore && isTarget)) {
-        bestScore = score;
-        bestDate = candidate;
-      }
-    }
-    moveDayDate = bestDate;
-  }
-
-  // Inbound hides the start date on the form, so fall back to the move date to
-  // keep the (unused) planning-date math off NaN.
-  const startDate = parseISO(earliestStartDate || targetMoveDate);
-
+  const startDate = parseISO(isInbound ? targetMoveDate : earliestStartDate);
   const firstVisitDate = startDate;
-  // Keep ~2 workdays between the first and second visit (weekends skipped).
   const secondVisitDate = addWorkdays(firstVisitDate, 3);
-  const finalPackDayDate = addWorkdays(moveDayDate, -1);
 
   // Phase hours derived from editable templates (use minHours as the scheduling baseline)
   const th = (id: string, fallback: number) =>
@@ -259,7 +197,11 @@ export function generateSchedule(
    * packing share one pool: they are priced separately on the quote, but moving
    * an hour between the first visit and a sort day is a scheduling call.
    */
-  let packPool = poolBudget(phaseBudgets, 'pack') - (h1 * 2);
+  // A zero packing allocation means the client did not buy packing services.
+  // Planning hours alone must never create packing visits.
+  let packPool = !isInbound && phaseBudgets.packing > 0
+    ? poolBudget(phaseBudgets, 'pack') - h1 * templateSize('phase-1', 2)
+    : 0;
   let movePool = poolBudget(phaseBudgets, 'move') - (h51 * 2);
   /*
    * The dispersal allowance is not deducted here and does not gate anything.
@@ -276,12 +218,14 @@ export function generateSchedule(
   movePool -= moveDayPMActual * h52;
 
   // Second Visit (Phase 2) — include if the packing allowance covers it
-  const includePhase2 = packPool >= h2 * 2;
-  if (includePhase2) packPool -= h2 * 2;
+  const secondVisitHours = h2 * templateSize('phase-2', 2);
+  const includePhase2 = packPool >= secondVisitHours;
+  if (includePhase2) packPool -= secondVisitHours;
 
   // AM Final Pack (Phase 4-1) — include if the packing allowance covers it
-  const includePhase41 = packPool >= h41 * 2;
-  if (includePhase41) packPool -= h41 * 2;
+  const finalPackHours = h41 * templateSize('phase-4-1', 2);
+  const includePhase41 = packPool >= finalPackHours;
+  if (includePhase41) packPool -= finalPackHours;
 
   // Sort days — fill remaining budget, scale team size to fit
   let sortDayCount = 0;
@@ -296,7 +240,7 @@ export function generateSchedule(
    * bought 102 hours of work, and a 30-hour one bought 38.
    */
   const sortDayHours = packSortSize * h3;
-  if (packPool >= sortDayHours) {
+  if (sortDayHours > 0 && packPool >= sortDayHours) {
     actualSortTeamSize = packSortSize;
     sortDayCount = Math.floor(packPool / sortDayHours);
     packPool -= sortDayCount * sortDayHours;
@@ -307,29 +251,69 @@ export function generateSchedule(
   const preMoveActual = packPool >= h42 * preMoveSize ? preMoveSize : 0;
   const includePhase42 = preMoveActual > 0;
 
-  // Sort/pack days: prioritize staff availability over spreading the days out.
-  // addWorkdays skips weekends (so weekends stay free) and we advance one workday
-  // at a time — back-to-back days at the same client are fine. Days where no team
-  // member is available are skipped in favor of the next workday.
-  const hasTeam = teamMembers.length > 0;
-  const sortStartBase = addWorkdays(secondVisitDate, 1);
-  const sortDates: Date[] = [];
-  {
-    let cur = sortStartBase;
-    let guard = 0;
-    while (sortDates.length < sortDayCount && guard < 120) {
-      guard++;
-      // Ensure sort days don't overlap with final pack day
-      if (toISODate(cur) >= toISODate(finalPackDayDate)) break;
-      const availableCount = hasTeam
-        ? teamMembers.filter((m) => m.availability[getDayOfWeekKey(cur)] !== 'Unavailable').length
-        : 1;
-      if (availableCount > 0) {
-        sortDates.push(new Date(cur));
-      }
-      cur = addWorkdays(cur, 1);
+  // Choose a feasible move date before scoring staff availability. Keep room
+  // for every budgeted visit. A short window must never silently drop work.
+  const dateSlots = new Map((dateOverrides ?? []).map((row) => [row.date, row.shift]));
+  const availability = (date: Date) => {
+    const day = toISODate(date);
+    const required = dateSlots.get(day);
+    if (required === 'Unavailable') return -1;
+    return teamMembers.filter((member) => {
+      const slot = member.availability[getDayOfWeekKey(date)];
+      return slot !== 'Unavailable'
+        && (!required || slot === 'Full Day' || required === slot)
+        && !member.timeOff?.some((off) => off.startDate <= day && off.endDate >= day);
+    }).length;
+  };
+  const target = parseISO(targetMoveDate);
+  const flexibility = inputs.flexibilityLevel ?? 'Low';
+  const flex = isInbound || flexibility === 'None' ? 0 : flexibility === 'Low' ? 1 : flexibility === 'Medium' ? 3 : 7;
+  const lastVisitDate = includePhase2 ? secondVisitDate : firstVisitDate;
+  const hasFinalPack = includePhase41 || includePhase42;
+  const hasManualDates = !!(inputs.phaseDateMoves?.length || inputs.removedShifts?.length);
+  let moveDayDate: Date | undefined;
+  let sortDates: Date[] = [];
+  let bestScore = -Infinity;
+  let failure = 'There is no available move day in the selected window. Check the deadline and date overrides.';
+
+  for (let offset = -flex; offset <= flex; offset++) {
+    const candidate = offset ? addWorkdays(target, offset) : target;
+    const iso = toISODate(candidate);
+    const moveAvailability = availability(candidate);
+    if ((inputs.hardDeadline && iso > inputs.hardDeadline) || moveAvailability < 0) continue;
+    const limit = hasFinalPack ? addWorkdays(candidate, -1) : candidate;
+    // Existing moves or removals can change the generated order. In that
+    // case validate the real dates once those edits have been applied.
+    if (!isInbound && !hasManualDates && lastVisitDate >= limit) {
+      const visit = includePhase2 ? 'Second visit' : 'First visit';
+      failure = visit + ' on ' + toISODate(lastVisitDate) + ' cannot fit before '
+        + (hasFinalPack ? 'final pack' : 'move day') + ' on ' + toISODate(limit)
+        + '. Choose an earlier start or a later move date.';
+      continue;
+    }
+    const preferred: Date[] = [];
+    const open: Date[] = [];
+    for (let cur = addWorkdays(lastVisitDate, 1); cur < limit && preferred.length < sortDayCount; cur = addWorkdays(cur, 1)) {
+      const count = availability(cur);
+      if (count > 0 || (!teamMembers.length && count === 0)) preferred.push(cur);
+      else if (count === 0) open.push(cur);
+    }
+    const dates = preferred.concat(open.slice(0, sortDayCount - preferred.length)).sort((a, b) => +a - +b);
+    if (dates.length < sortDayCount) {
+      failure = 'Only ' + dates.length + ' of ' + sortDayCount + ' sort and pack days fit before '
+        + (hasFinalPack ? 'final pack' : 'move day') + ' on ' + toISODate(limit)
+        + '. Allow more workdays or review packing hours.';
+      continue;
+    }
+    const score = moveAvailability * (flex + 1) - Math.abs(offset);
+    if (score > bestScore) {
+      moveDayDate = candidate;
+      sortDates = dates;
+      bestScore = score;
     }
   }
+  if (!moveDayDate) throw new Error(failure);
+  const finalPackDayDate = addWorkdays(moveDayDate, -1);
 
   /*
    * Cleanout is sized by its budget rather than by a toggle and a template.
@@ -461,16 +445,13 @@ export function generateSchedule(
         auctionPickup,
       };
 
-  // ── 2. Build date → override map ─────────────────────────────────────────────
-
-  const overrideMap: Record<string, AvailabilitySlot> = {};
-  for (const ov of dateOverrides) {
-    overrideMap[ov.date] = ov.shift;
-  }
 
   // ── 3. Build list of (phaseId, date, role, shift) tasks ─────────────────────
 
   interface Task {
+    shiftId: string;
+    entryId?: string;
+    assignedMember?: string | null;
     phaseId: string;
     phaseName: string;
     date: string;
@@ -483,6 +464,12 @@ export function generateSchedule(
   }
 
   const tasks: Task[] = [];
+  const occupied = new Set<string>();
+  function reserveShift(phaseId: string, date: string, name: string) {
+    const key = date + '/' + phaseId;
+    if (occupied.has(key)) throw new Error('Two shifts for ' + name + ' would overlap on ' + date + '. Move one of them before regenerating.');
+    occupied.add(key);
+  }
 
   function addPhaseOnDate(
     phaseId: string,
@@ -494,9 +481,21 @@ export function generateSchedule(
     const template = phaseTemplates.find((p) => p.id === phaseId);
     if (!template) return;
 
-    const dateStr = toISODate(date);
-    const overrideShift = overrideMap[dateStr];
-    const shift = resolveShift(
+    // Resolve every move against its original date. Sequential moves would
+    // otherwise carry two visits when one is moved into a vacated slot.
+    const originalDate = toISODate(date);
+    const generatedId = 'generated:' + phaseId + ':' + originalDate;
+    const move = inputs.phaseDateMoves?.find((m) => m.phaseId === phaseId && m.originalDate === originalDate);
+    const dateStr = move?.newDate ?? originalDate;
+    // A different visit can occupy the original slot of a deleted visit.
+    // Check its identity before looking up any edits at the destination.
+    if (inputs.removedShifts?.some((r) => r.shiftId ? r.shiftId === generatedId : r.phaseId === phaseId && r.date === originalDate)) return;
+    const edit = inputs.shiftEdits?.find((e) => e.shiftId === generatedId)
+      ?? inputs.shiftEdits?.find((e) => !e.shiftId?.startsWith('generated:') && e.phaseId === phaseId && e.date === dateStr);
+    const shiftId = edit?.shiftId ?? generatedId;
+    reserveShift(phaseId, dateStr, template.name);
+    const overrideShift = dateSlots.get(dateStr);
+    const shift = edit?.shift ?? resolveShift(
       template.shift,
       template.isAM,
       template.isPM,
@@ -518,17 +517,21 @@ export function generateSchedule(
       roles.push({ role: 'Specialist' });
     }
 
-    const shiftFlexible = template.shift === 'client-pref';
-    for (const roleSpec of roles.slice(0, size)) {
+    const shiftFlexible = template.shift === 'client-pref' && !edit?.shift && !overrideShift && !inputs.shiftStartTimes?.some((t) => t.date === dateStr && t.phaseId === phaseId);
+    const crew = edit?.roles?.map((role) => ({ role, isLocked: roles.find((r) => r.role === role)?.isLocked })) ?? roles.slice(0, size);
+    for (const [index, roleSpec] of crew.entries()) {
       tasks.push({
         phaseId,
+        shiftId,
+        entryId: edit?.entryIds?.[index],
+        assignedMember: edit?.assigned?.[index],
         phaseName: template.name,
         date: dateStr,
         role: roleSpec.role,
         shift,
-        hours: hoursOverride ?? template.minHours,
+        hours: edit?.hours ?? hoursOverride ?? template.minHours,
         isLocked: roleSpec.isLocked,
-        teamSizeOverride: size,
+        teamSizeOverride: crew.length,
         shiftFlexible,
       });
     }
@@ -591,42 +594,24 @@ export function generateSchedule(
     addPhaseOnDate('phase-7', parseISO(auctionPickup), AUCTION_PICKUP_TEAM_SIZE, AUCTION_PICKUP_HOURS);
   }
 
-  // Apply phaseDateMoves: shift specific phase occurrences to a new date
-  if (inputs.phaseDateMoves && inputs.phaseDateMoves.length > 0) {
-    for (const move of inputs.phaseDateMoves) {
-      for (const task of tasks) {
-        if (task.phaseId === move.phaseId && task.date === move.originalDate) {
-          task.date = move.newDate;
-        }
-      }
-    }
-  }
-
-  // Replay the hand edits made on the Schedule tab. Without this a regenerate —
-  // which any date move triggers — would drop shifts the user added and bring
-  // back ones they deleted. Additions come first so a later deletion of one of
-  // them still lands; both are matched on phase + date, after the moves above.
+  // Apply additions after generated-shift removals so a replacement at
+  // the same time survives. Keep explicitly unassigned roles open.
   for (const added of inputs.addedShifts ?? []) {
-    for (const role of added.roles) {
+    reserveShift(added.phaseId, added.date, added.phaseName);
+    const edit = inputs.shiftEdits?.find((e) => e.phaseId === added.phaseId && e.date === added.date);
+    for (const [index, role] of (edit?.roles ?? added.roles).entries()) {
       tasks.push({
         phaseId: added.phaseId,
+        shiftId: edit?.shiftId ?? added.shiftId ?? 'manual:' + added.phaseId + ':' + added.date,
+        entryId: (edit?.entryIds ?? added.entryIds)?.[index],
+        assignedMember: (edit?.assigned ?? added.assigned)?.[index],
         phaseName: added.phaseName,
         date: added.date,
         role,
-        shift: added.shift,
-        hours: added.hours,
+        shift: edit?.shift ?? added.shift,
+        hours: edit?.hours ?? added.hours,
         shiftFlexible: false,
       });
-    }
-  }
-
-  const removedShifts = inputs.removedShifts ?? [];
-  if (removedShifts.length > 0) {
-    for (let i = tasks.length - 1; i >= 0; i--) {
-      const t = tasks[i];
-      if (removedShifts.some((r) => r.phaseId === t.phaseId && r.date === t.date)) {
-        tasks.splice(i, 1);
-      }
     }
   }
 
@@ -641,282 +626,32 @@ export function generateSchedule(
 
   // ── 5. Assign team members ────────────────────────────────────────────────────
 
-  // Track bookings: memberId → dateStr → Set<shift> (allows AM+PM on same day)
-  const bookings: Record<string, Record<string, Set<'AM' | 'PM' | 'Full Day'>>> = {};
-  // Track weekly hours: memberId → weekKey → hours
-  const weeklyHours: Record<string, Record<string, number>> = {};
-  // Track locked assignments: 'PM' | 'Assist PM' → memberId
-  const lockedRoles: Record<string, string> = {};
-
-  function initMember(id: string) {
-    if (!bookings[id]) bookings[id] = {};
-    if (!weeklyHours[id]) weeklyHours[id] = {};
-  }
-
-  function getWeekHours(memberId: string, weekKey: string): number {
-    return weeklyHours[memberId]?.[weekKey] ?? 0;
-  }
-
-  function addWeekHours(memberId: string, weekKey: string, hours: number) {
-    initMember(memberId);
-    weeklyHours[memberId][weekKey] = (weeklyHours[memberId][weekKey] ?? 0) + hours;
-  }
-
-  /**
-   * One person works at most one shift per day on a project.
-   *
-   * The AM and PM halves of a day don't overlap in clock time, but putting the
-   * same person on both — both move-day shifts, or AM and PM final pack — is a
-   * scheduling error, not a legitimate double shift. So any existing booking on
-   * the date blocks another, whatever the shift.
-   *
-   * This is deliberately per-project: `existingBookings` handles other projects
-   * separately, where a half-day on each of two jobs is still allowed.
-   */
-  function isShiftConflict(memberId: string, dateStr: string): boolean {
-    const dayShifts = bookings[memberId]?.[dateStr];
-    return !!dayShifts && dayShifts.size > 0;
-  }
-
-  function book(memberId: string, dateStr: string, weekKey: string, hours: number, shift: 'AM' | 'PM' | 'Full Day') {
-    initMember(memberId);
-    if (!bookings[memberId][dateStr]) bookings[memberId][dateStr] = new Set();
-    bookings[memberId][dateStr].add(shift);
-    addWeekHours(memberId, weekKey, hours);
-  }
-
-  const entries: ScheduleEntry[] = [];
-
-  // ── Helper: check if a member is blocked by an external (cross-project) booking ──
-  function isExternallyBlocked(
-    memberId: string,
-    dateStr: string,
-    shift: 'AM' | 'PM' | 'Full Day'
-  ): boolean {
-    const ext = existingBookings[memberId]?.[dateStr];
-    if (!ext) return false;
-    if (ext === 'Full Day' || shift === 'Full Day') return true;
-    return ext === shift; // same half-day booked
-  }
-
-  // ── Helper: attempt to assign a candidate list for a given shift ──────────────
-  function findCandidate(
-    sorted: TeamMember[],
-    date: Date,
-    dateStr: string,
-    weekKey: string,
-    shift: 'AM' | 'PM' | 'Full Day',
-    hours: number,
-    overrideShift: AvailabilitySlot | undefined
-  ): { id: string; name: string; overMax: boolean } | null {
-    let fallback: { id: string; name: string } | null = null;
-
-    for (const member of sorted) {
-      if (!isMemberAvailableForShift(member, date, shift, overrideShift)) continue;
-      if (isShiftConflict(member.id, dateStr)) continue;
-      if (isExternallyBlocked(member.id, dateStr, shift)) continue;
-
-      const wkHours = getWeekHours(member.id, weekKey);
-      const wouldExceed = member.maxHoursPerWeek > 0 && (wkHours + hours) > member.maxHoursPerWeek;
-      if (wouldExceed) {
-        if (!fallback) fallback = { id: member.id, name: member.name };
-        continue;
-      }
-      return { id: member.id, name: member.name, overMax: false };
-    }
-    return fallback ? { ...fallback, overMax: true } : null;
-  }
-
-  for (const task of tasks) {
-    const date = parseISO(task.date);
-    const dayKey = getDayOfWeekKey(date);
-    const weekKey = getWeekKey(task.date);
-    const overrideShift = overrideMap[task.date] as AvailabilitySlot | undefined;
-
-    const warnings: string[] = [];
-    let assignedMemberId: string | null = null;
-    let assignedMemberName: string | null = null;
-    let effectiveShift = task.shift; // may flip for flexible tasks
-    let status: ScheduleEntry['status'] = 'needs-assignment';
-
-    // Only true PM and Assist PM slots are locked (not PM/Lead in Sort and Pack)
-    const lockKey = task.role === 'PM' ? 'PM' : task.role === 'Assist PM' ? 'Assist PM' : null;
-
-    if (lockKey && lockedRoles[lockKey]) {
-      // Use the locked member
-      const lockedId = lockedRoles[lockKey];
-      const member = teamMembers.find((m) => m.id === lockedId);
-      if (member) {
-        const memberDayAvail = member.availability[dayKey];
-        const effectiveAvail = overrideShift ?? memberDayAvail;
-
-        if (effectiveAvail === 'Unavailable') {
-          warnings.push(`${member.name} unavailable on ${task.date}`);
-          status = 'conflict';
-        } else if (!isMemberAvailableForShift(member, date, task.shift, overrideShift)) {
-          warnings.push(`${member.name} shift conflict`);
-          status = 'conflict';
-        } else if (isShiftConflict(lockedId, task.date)) {
-          warnings.push(`${member.name} already booked on this day`);
-          status = 'conflict';
-        } else if (isExternallyBlocked(lockedId, task.date, task.shift)) {
-          warnings.push(`${member.name} booked on another project`);
-          status = 'conflict';
-        }
-
-        const wkHours = getWeekHours(lockedId, weekKey);
-        const wouldExceed = member.maxHoursPerWeek > 0 && (wkHours + task.hours) > member.maxHoursPerWeek;
-        if (wouldExceed) {
-          warnings.push(`${member.name} over weekly max`);
-          status = status === 'conflict' ? 'conflict' : 'over-max';
-        }
-
-        if (status !== 'conflict' && status !== 'over-max') status = 'assigned';
-        else if (status !== 'conflict') status = 'over-max';
-
-        assignedMemberId = lockedId;
-        assignedMemberName = member.name;
-        if (!isShiftConflict(lockedId, task.date)) {
-          book(lockedId, task.date, weekKey, task.hours, task.shift);
-        } else {
-          addWeekHours(lockedId, weekKey, task.hours);
-        }
-      }
-    } else {
-      // Build candidate list: members whose phase roles include a qualifying role
-      const qualifyingRoles = getRoleQualifiers(task.role);
-      const candidates = teamMembers.filter((m) => {
-        const phaseRole = m.phaseRoles[task.phaseId as PhaseId];
-        if (!phaseRole || phaseRole === 'N/A') return false;
-        // phaseRole is RoleType[] — member qualifies if any selected role matches
-        return phaseRole.some((r) => qualifyingRoles.includes(r));
-      });
-
-      // Sort: priority members first, then by roster index
-      const sorted = [...candidates].sort((a, b) => {
-        if (a.isPriority !== b.isPriority) return a.isPriority ? -1 : 1;
-        return teamMembers.indexOf(a) - teamMembers.indexOf(b);
-      });
-
-      // Try primary shift first
-      let found = findCandidate(sorted, date, task.date, weekKey, task.shift, task.hours, overrideShift);
-
-      // If not found and shift is flexible (client-pref), try the opposite shift
-      if (!found && task.shiftFlexible && (task.shift === 'AM' || task.shift === 'PM')) {
-        const alt: 'AM' | 'PM' = task.shift === 'AM' ? 'PM' : 'AM';
-        const altFound = findCandidate(sorted, date, task.date, weekKey, alt, task.hours, overrideShift);
-        if (altFound && !altFound.overMax) {
-          // Only flip if the alt gives a clean (not over-max) assignment
-          found = altFound;
-          effectiveShift = alt;
-        } else if (!found && altFound) {
-          found = altFound;
-          effectiveShift = alt;
-        }
-      }
-
-      if (found) {
-        assignedMemberId = found.id;
-        assignedMemberName = found.name;
-        if (found.overMax) {
-          const wkHours = getWeekHours(found.id, weekKey);
-          const m = teamMembers.find(m => m.id === found!.id)!;
-          warnings.push(`${found.name} over weekly max (${wkHours + task.hours} / ${m.maxHoursPerWeek})`);
-          status = 'over-max';
-        } else {
-          status = 'assigned';
-        }
-
-        if (!isShiftConflict(assignedMemberId, task.date)) {
-          book(assignedMemberId, task.date, weekKey, task.hours, effectiveShift);
-        } else {
-          addWeekHours(assignedMemberId, weekKey, task.hours);
-        }
-
-        // Lock PM/Assist PM on first assignment
-        if (task.role === 'PM' && !lockedRoles['PM']) lockedRoles['PM'] = assignedMemberId;
-        if (task.role === 'Assist PM' && !lockedRoles['Assist PM']) lockedRoles['Assist PM'] = assignedMemberId;
-      }
-    }
-
-    if (!assignedMemberId) status = 'needs-assignment';
-
-    entries.push({
-      id: makeId('entry'),
-      date: task.date,
-      phaseName: task.phaseName,
-      phaseId: task.phaseId,
-      role: task.role,
-      assignedMember: assignedMemberId,
-      assignedMemberName,
-      shift: effectiveShift,
-      hours: task.hours,
-      status,
-      warnings,
-    });
-  }
-
-  // ── 6. Group entries by date ──────────────────────────────────────────────────
-
+  const { entries, lockedPM, lockedAssistPM } = assignShifts(
+    tasks, inputs, teamMembers, existingBookings, () => makeId('entry')
+  );
   const dayMap = new Map<string, ScheduleEntry[]>();
   for (const entry of entries) {
     if (!dayMap.has(entry.date)) dayMap.set(entry.date, []);
     dayMap.get(entry.date)!.push(entry);
   }
-
-  const sortedDates = Array.from(dayMap.keys()).sort();
-  const days: ScheduleDay[] = sortedDates.map((date) => ({
-    date,
-    label: formatDateLabel(date),
-    entries: dayMap.get(date)!,
+  const grouped: ScheduleDay[] = Array.from(dayMap.keys()).sort().map((date) => ({
+    date, label: formatDateLabel(date), entries: dayMap.get(date)!,
   }));
-
-  // ── 7. Compute totals ─────────────────────────────────────────────────────────
-
-  const totalScheduledHours = entries.reduce((sum, e) => sum + e.hours, 0);
-  const budgetedManHours = totalBudgetedHours(phaseBudgets);
-  const remainingHours = budgetedManHours - totalScheduledHours;
-  const percentScheduled = budgetedManHours > 0 ? (totalScheduledHours / budgetedManHours) * 100 : 0;
-
-  let scheduleStatus: ScheduleResult['status'];
-  // No budget entered (an inbound move has none) — there is nothing to be
-  // under or over, so the plan is simply on track.
-  if (budgetedManHours <= 0) scheduleStatus = 'ON TRACK';
-  else if (percentScheduled > 120) scheduleStatus = 'OVER BUDGET';
-  else if (percentScheduled < 85) scheduleStatus = 'UNDER SCHEDULED';
-  else scheduleStatus = 'ON TRACK';
-
-  // ── 8. Team hours summary ─────────────────────────────────────────────────────
-
-  const memberHoursMap: Record<string, number> = {};
-  for (const entry of entries) {
-    if (entry.assignedMember) {
-      memberHoursMap[entry.assignedMember] =
-        (memberHoursMap[entry.assignedMember] ?? 0) + entry.hours;
-    }
-  }
-
-  const teamHours: TeamHoursSummary[] = teamMembers
-    .filter((m) => memberHoursMap[m.id] !== undefined)
-    .map((m) => ({
-      memberId: m.id,
-      memberName: m.name,
-      scheduledHours: memberHoursMap[m.id],
-      maxHours: m.maxHoursPerWeek,
-      isOverMax:
-        m.maxHoursPerWeek > 0 &&
-        Object.values(weeklyHours[m.id] ?? {}).some((wkHrs) => wkHrs > m.maxHoursPerWeek),
-    }));
-
+  const phaseIssue = validatePhaseDates(inputs, grouped);
+  if (phaseIssue) throw new Error(phaseIssue);
+  // Keep the requested assignment on inputs for later regeneration, but a
+  // saved request cannot put someone on time off back onto a fresh schedule.
+  const days = reviewedDays(grouped, inputs, teamMembers, existingBookings).map((day) => ({
+    ...day,
+    entries: day.entries.map((entry): ScheduleEntry => entry.status === 'conflict'
+      ? { ...entry, assignedMember: null, assignedMemberName: null, status: 'needs-assignment' }
+      : entry),
+  }));
   return {
     days,
-    totalScheduledHours,
-    remainingHours,
-    percentScheduled,
-    status: scheduleStatus,
-    teamHours,
-    lockedPM: lockedRoles['PM'] ?? null,
-    lockedAssistPM: lockedRoles['Assist PM'] ?? null,
-    suggestedDates,
+    ...scheduleTotals(days, teamMembers, totalBudgetedHours(phaseBudgets), existingBookings),
+    lockedPM,
+    lockedAssistPM,
+    suggestedDates: deriveSuggestedDates(days, suggestedDates),
   };
 }

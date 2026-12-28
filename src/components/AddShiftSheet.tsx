@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
-import type { PhaseTemplate, Project, RoleType, TeamMember } from '../types';
+import { useEffect, useMemo, useState } from 'react';
+import type { PhaseTemplate, Project, RoleType, ShiftTimeSettings, TeamMember } from '../types';
 import type { NewShift } from '../store/AppContext';
 import { toISODate } from '../lib/dateUtils';
-import { autoAssignCrew, candidatesFor, membersBookedOn } from '../lib/crewMatching';
+import { autoAssignCrew } from '../lib/crewMatching';
 
 const ROLE_OPTIONS: RoleType[] = ['PM', 'Assist PM', 'Lead', 'PM/Lead', 'Specialist', 'Mover'];
 const SHIFT_OPTIONS: NewShift['shift'][] = ['AM', 'PM', 'Full Day'];
@@ -34,6 +34,8 @@ export function AddShiftSheet({
   defaultDate,
   teamMembers,
   projects,
+  projectId,
+  shiftTimes,
   onAdd,
   onClose,
 }: {
@@ -41,6 +43,8 @@ export function AddShiftSheet({
   defaultDate: string;
   teamMembers: TeamMember[];
   projects: Project[];
+  projectId: string;
+  shiftTimes: ShiftTimeSettings;
   onAdd: (shift: NewShift) => void;
   onClose: () => void;
 }) {
@@ -65,7 +69,15 @@ export function AddShiftSheet({
   const isCustom = phaseKey === CUSTOM_PHASE;
   const template = phaseTemplates.find((t) => t.id === phaseKey);
   const phaseName = isCustom ? customName.trim() : template?.name ?? '';
-  const canSave = !!date && !!phaseName && roles.length > 0 && hours > 0;
+  const duplicate = projects.find((p) => p.id === projectId)?.schedule?.days
+    .some((d) => d.date === date && d.entries.some((e) => e.phaseId === phaseKey));
+  const crew = useMemo(() => autoAssignCrew({
+    roles, phaseId: phaseKey, date, shift, hours, teamMembers, projects, projectId, shiftTimes,
+  }), [roles, phaseKey, date, shift, hours, teamMembers, projects, projectId, shiftTimes]);
+  const unavailable = assigned.some((id, i) =>
+    id && !crew.choices[i]?.some(({ member }) => member.id === id));
+  const complete = !!date && !!phaseName && roles.length > 0 && hours > 0 && hours <= 24;
+  const canSave = complete && !duplicate && !unavailable;
 
   /** Picking a phase seeds the fields from its template, which stay editable. */
   function selectPhase(key: string) {
@@ -89,14 +101,7 @@ export function AddShiftSheet({
 
   /** Crew the whole shift the way the generator would. */
   function autoAssign() {
-    const { assigned: picks, unfilled } = autoAssignCrew({
-      roles,
-      phaseId: isCustom ? phaseKey : template?.id ?? phaseKey,
-      date,
-      shift,
-      teamMembers,
-      projects,
-    });
+    const { assigned: picks, unfilled } = crew;
     setAssigned(picks.map((m) => m?.id ?? null));
     const filled = picks.filter(Boolean).length;
     setAutoNote(
@@ -115,16 +120,7 @@ export function AddShiftSheet({
    */
   function optionsFor(index: number) {
     const onThisShift = new Set(assigned.filter((a, i): a is string => !!a && i !== index));
-    const elsewhere = membersBookedOn(projects, date, shift);
-    for (const id of elsewhere) onThisShift.add(id);
-    return candidatesFor(
-      roles[index],
-      isCustom ? phaseKey : template?.id ?? phaseKey,
-      date,
-      shift,
-      teamMembers,
-      onThisShift
-    ).map((c) => c.member);
+    return crew.choices[index].filter(({ member }) => !onThisShift.has(member.id));
   }
 
   return (
@@ -210,7 +206,7 @@ export function AddShiftSheet({
             <div className="space-y-2">
               <button
                 onClick={autoAssign}
-                disabled={!date || !phaseName}
+                disabled={!complete || duplicate}
                 className="w-full min-h-[44px] rounded-xl bg-teal-50 text-teal-700 text-sm font-semibold active:bg-teal-100 lg:hover:bg-teal-100 disabled:opacity-40 flex items-center justify-center gap-1.5"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -250,18 +246,22 @@ export function AddShiftSheet({
                     <option value="">Unassigned</option>
                     {/* A pick made before something changed stays selectable
                         rather than silently resetting to Unassigned. */}
-                    {assignedFor(i) && !optionsFor(i).some((m) => m.id === assignedFor(i)) && (
+                    {assignedFor(i) && !optionsFor(i).some(({ member }) => member.id === assignedFor(i)) && (
                       <option value={assignedFor(i)!}>
                         {teamMembers.find((m) => m.id === assignedFor(i))?.name ?? 'Assigned'} (unavailable)
                       </option>
                     )}
-                    {optionsFor(i).map((m) => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
+                    {optionsFor(i).map(({ member, over }) => (
+                      <option key={member.id} value={member.id}>{member.name}{over ? ' · Over weekly limit' : ''}</option>
                     ))}
                   </select>
                   </div>
                   <button
-                    onClick={() => setRoles((rs) => rs.filter((_, idx) => idx !== i))}
+                    onClick={() => {
+                      setRoles((rs) => rs.filter((_, idx) => idx !== i));
+                      setAssigned((rows) => rows.filter((_, idx) => idx !== i));
+                      setAutoNote(null);
+                    }}
                     disabled={roles.length <= 1}
                     className="w-11 h-11 flex items-center justify-center rounded-xl text-ios-gray-500 active:bg-ios-gray-100 lg:hover:bg-ios-gray-100 disabled:opacity-30 flex-shrink-0"
                     aria-label={`Remove role ${i + 1}`}
@@ -289,6 +289,13 @@ export function AddShiftSheet({
 
         {/* Actions clear the bottom bar rather than sitting behind it. */}
         <div className="flex-shrink-0 border-t border-ios-gray-200 px-4 py-3">
+          {duplicate && <p role="alert" className="text-sm text-red-700 mb-2">
+            This phase already has a shift that day. Edit the existing shift or choose another date.
+          </p>}
+          {unavailable && <p role="alert" className="text-sm text-red-700 mb-2">
+            An assigned person is no longer available for this shift. Clear that assignment or choose another person.
+          </p>}
+          {hours > 24 && <p role="alert" className="text-sm text-red-700 mb-2">Enter 24 hours or fewer.</p>}
           <button
             onClick={() => {
               onAdd({

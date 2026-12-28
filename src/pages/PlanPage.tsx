@@ -1,3 +1,6 @@
+import { StaffingStatus } from '../components/StaffingStatus';
+import { reviewStaffing } from '../lib/staffing';
+import { bookingContext } from '../lib/scheduleTransactions';
 import { useEffect, useState } from 'react';
 import { useApp } from '../store/AppContext';
 import { Card } from '../components/Card';
@@ -47,7 +50,9 @@ export function PlanPage() {
     );
   }
 
-  const schedule = activeProject.schedule;
+  const schedule = activeProject.schedule && activeProject.inputs.status !== 'archived'
+    ? reviewStaffing(activeProject, state.teamMembers, bookingContext(state, activeProject.id)).schedule
+    : activeProject.schedule;
 
   return (
     <>
@@ -167,6 +172,7 @@ export function PlanPage() {
                   independent stacks would let one drift up past the other.
                 */
                 <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-4 lg:items-start">
+                  <StaffingStatus schedule={schedule} />
                   <JobSummaryCard schedule={schedule} budgets={activeProject.inputs.phaseBudgets} />
                   <LoggedSummaryCard
                     logged={activeProject.inputs.loggedHours ?? []}
@@ -297,7 +303,7 @@ function JobSummaryCard({
       title="Project Hourly Budget"
       trailing={
         <StatusBadge
-          label={schedule.status}
+          label={budgetedHours > 0 ? schedule.status : 'NO BUDGET SET'}
           variant={getScheduleStatusVariant(schedule.status)}
           size="md"
         />
@@ -314,7 +320,7 @@ function JobSummaryCard({
         </div>
         <div className="text-center">
           <p className={`text-2xl font-bold ${schedule.remainingHours < 0 ? 'text-red-600' : 'text-teal-900'}`}>
-            {schedule.remainingHours < 0 ? '-' : '+'}{Math.abs(schedule.remainingHours)}
+            {budgetedHours > 0 ? (schedule.remainingHours < 0 ? '-' : '+') + Math.abs(schedule.remainingHours) : '—'}
           </p>
           <p className="text-xs text-ios-gray-600">Remaining</p>
         </div>
@@ -323,7 +329,7 @@ function JobSummaryCard({
       <div className="space-y-1">
         <div className="flex justify-between text-xs text-ios-gray-600">
           <span>Scheduled</span>
-          <span>{pct}%</span>
+          <span>{budgetedHours > 0 ? pct + '%' : '—'}</span>
         </div>
         <div className="h-2 bg-ios-gray-100 rounded-full overflow-hidden">
           <div
@@ -430,7 +436,7 @@ function LoggedSummaryCard({
           <div className="space-y-1">
             <div className="flex justify-between text-xs text-ios-gray-600">
               <span>Logged</span>
-              <span>{pct}%</span>
+              <span>{budgetedHours > 0 ? pct + '%' : '—'}</span>
             </div>
             <div className="h-2 bg-ios-gray-100 rounded-full overflow-hidden">
               <div

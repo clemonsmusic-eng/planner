@@ -1,8 +1,10 @@
 import { formatDateLabel } from './dateUtils';
 import { budgetOf } from './budgets';
+import { checkedEdit } from './scheduleTransactions';
 import { withRecomputedTotals } from './scheduleEdits';
 import type { ImportedShift } from './scheduleImport';
 import type {
+  AppState,
   AssignmentStatus,
   ManualShift,
   PhaseTemplate,
@@ -144,6 +146,7 @@ function entriesFor(
 ): ScheduleEntry[] {
   const base = {
     date: shift.date,
+    shiftId: crypto.randomUUID(),
     phaseId,
     phaseName,
     shift: shift.shift,
@@ -221,6 +224,9 @@ export function applyImport(
       shift: shift.shift,
       hours: shift.hours,
       roles: entries.map((e) => e.role),
+      assigned: entries.map((e) => e.assignedMember),
+      entryIds: entries.map((e) => e.id),
+      shiftId: entries[0].shiftId,
     });
   }
 
@@ -257,4 +263,23 @@ export function applyImport(
     },
     skipped,
   };
+}
+
+export function importTargetIssue(project: Project | undefined, drafts: AppState['scheduleDrafts']) {
+  if (!project || project.inputs.status === 'archived') return 'Select an active or draft project.';
+  if (project.inputs.scheduleLocked) return 'Unlock the schedule before importing.';
+  if (drafts[project.id]) return 'Save or discard the current schedule draft before importing.';
+  return null;
+}
+
+/** Check the entire import before the first write, including new projects. */
+export function prepareScheduleImport(state: AppState, project: Project, shifts: ImportedShift[]): ApplyImportResult {
+  const issue = importTargetIssue(project, state.scheduleDrafts);
+  if (issue) throw new Error(issue);
+  if (shifts.some(row => !Number.isFinite(row.hours) || row.hours <= 0 || row.hours > 24)) {
+    throw new Error('Enter valid hours for every selected shift, up to 24 hours per person.');
+  }
+  const result = applyImport(project, shifts, state.phaseTemplates, state.teamMembers);
+  if (result.skipped.length === shifts.length) return { project, skipped: result.skipped };
+  return { project: checkedEdit(state, project, result.project), skipped: result.skipped };
 }

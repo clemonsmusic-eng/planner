@@ -27,8 +27,9 @@ export function StatusBadge({ label, variant = 'neutral', size = 'sm' }: StatusB
 }
 
 export function getScheduleStatusVariant(
-  status: 'ON TRACK' | 'OVER BUDGET' | 'UNDER SCHEDULED'
+  status: import('../types').ScheduleResult['status']
 ): BadgeVariant {
+  if (status === 'NO BUDGET SET') return 'neutral';
   if (status === 'ON TRACK') return 'success';
   if (status === 'OVER BUDGET') return 'error';
   return 'warning';
