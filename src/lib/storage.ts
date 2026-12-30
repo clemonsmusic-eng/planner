@@ -1,6 +1,7 @@
 import { plannerStorage } from './durableStorage';
 import { DEFAULT_PASSCODES, type AccessLevel, type Passcodes } from './access';
-import type { CrmContact, Project, TeamMember, PhaseTemplate, ListCategory, RoleType, MemberPhaseRole, AuctionAppSettings, ChecklistTemplateSection, SupplyItem, ShiftTimeSettings, ServiceCategory } from '../types';
+import { normalizeSettings } from './automationSettings';
+import type { AutomationSettings, AutomationRecord, CrmRelationship, CrmContact, Project, TeamMember, PhaseTemplate, ListCategory, RoleType, MemberPhaseRole, AuctionAppSettings, ChecklistTemplateSection, SupplyItem, ShiftTimeSettings, ServiceCategory } from '../types';
 import {
   DEFAULT_TEAM_MEMBERS,
   COMMUNITIES as DEFAULT_COMMUNITIES,
@@ -642,3 +643,40 @@ export const saveCrmContacts: typeof saveCrmContactsLocal = (value) => {
   saveCrmContactsLocal(value);
   observer?.('crmContacts', value);
 };
+
+function readWorkflowRows<T extends {id:string}>(key: string): T[] {
+  try {
+    const rows = JSON.parse(plannerStorage.getItem(key) ?? '[]');
+    return Array.isArray(rows) ? rows.filter(r => typeof r?.id === 'string') : [];
+  } catch { return []; }
+}
+const CRM_HISTORY = 'st-planner-crm-history';
+const ACTIONS = 'st-planner-automation-actions';
+const RULES = 'st-planner-automation-rules';
+export const loadCrmRelationships = () => readWorkflowRows<CrmRelationship>(CRM_HISTORY);
+export const loadAutomationRecords = () => readWorkflowRows<AutomationRecord>(ACTIONS);
+export function loadAutomationSettings() {
+  try { return normalizeSettings(JSON.parse(plannerStorage.getItem(RULES) ?? 'null')); }
+  catch { return normalizeSettings(); }
+}
+export function saveCrmRelationshipsLocal(value: CrmRelationship[]) {
+  plannerStorage.setItem(CRM_HISTORY, JSON.stringify(value));
+}
+export function saveAutomationRecordsLocal(value: AutomationRecord[]) {
+  plannerStorage.setItem(ACTIONS, JSON.stringify(value));
+}
+export function saveAutomationSettingsLocal(value: AutomationSettings) {
+  plannerStorage.setItem(RULES, JSON.stringify(normalizeSettings(value)));
+}
+export function saveCrmRelationships(value: CrmRelationship[]) {
+  saveCrmRelationshipsLocal(value);
+  observer?.('crmRelationships', value);
+}
+export function saveAutomationRecords(value: AutomationRecord[]) {
+  saveAutomationRecordsLocal(value);
+  observer?.('automationRecords', value);
+}
+export function saveAutomationSettings(value: AutomationSettings) {
+  saveAutomationSettingsLocal(value);
+  observer?.('appSettings', value);
+}

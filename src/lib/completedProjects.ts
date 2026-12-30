@@ -76,7 +76,7 @@ function moveFor(history: CompletedClient | undefined, project: Project | undefi
   }
   // Original calendar dates take priority over separate planning targets.
   const date = editable ? inputs.targetMoveDate :
-    history?.move_date || (history?.month_day ? '' : inputs?.targetMoveDate || project?.schedule?.suggestedDates?.moveDay || '');
+    history?.move_date || (history?.month_day ? '' : inputs?.completedMoveDate || inputs?.targetMoveDate || project?.schedule?.suggestedDates?.moveDay || '');
   return {
     id: history ? 'client-' + history.id : 'project-' + project!.id,
     name,

@@ -36,6 +36,7 @@ export type MemberPhaseRole = RoleType[] | 'N/A';
 export type MemberPhaseRoles = Record<PhaseId, MemberPhaseRole>;
 
 export interface TeamMember {
+  profileId?: string | null;
   id: string;
   name: string;
   phaseRoles: MemberPhaseRoles;
@@ -221,6 +222,7 @@ export interface ProjectInputs {
   roomNumber?: string;
   /** A historical entry created without a separate move plan. */
   fromCompletedHistory?: boolean;
+  completedMoveDate?: string;
   moveMonthDay?: string;
   /**
    * Team member id of the PM who owns the job. Distinct from the PM the
@@ -378,6 +380,50 @@ export interface SuggestedDates {
  * each project, because the same handful of people recur across every job at a
  * community.
  */
+export interface CrmActivity {
+  /** A completed reminder is not itself proof of a phone call or email. */
+  completedFollowUp?: boolean;
+  id: string;
+  date: string;
+  kind: 'Call' | 'Email' | 'Visit' | 'Meeting' | 'Note';
+  note: string;
+}
+
+export interface CrmRelationship {
+  id: string;
+  status: string;
+  followUpDate: string;
+  followUpNote: string;
+  activities: CrmActivity[];
+  updatedAt: string;
+}
+
+export interface AutomationRecord {
+  id: string;
+  projectId?: string;
+  status: 'open' | 'done' | 'snoozed';
+  until?: string;
+  updatedAt: string;
+  label: string;
+  due: string;
+}
+export interface ReminderRule {
+  id: string;
+  title: string;
+  anchor: 'first-visit' | 'final-pack' | 'move-day' | 'last-shift' | 'each-visit' | 'target';
+  offset: number;
+  workdays: boolean;
+  enabled: boolean;
+}
+export interface AutomationSettings {
+  disabled: string[];
+  horizon: number;
+  leadDays: number;
+  stockLimit: number;
+  staleDays: number;
+  custom: ReminderRule[];
+}
+
 export interface CrmContact extends ContactDetails {
   id: string;
   createdAt: string;
@@ -650,6 +696,7 @@ export interface Project {
 // ─── App State ────────────────────────────────────────────────────────────────
 export type TabName =
   | 'home' | 'projects' | 'inputs' | 'plan' | 'schedule' | 'checklist'
+  | 'move-day' | 'automations'
   | 'settings' | 'team' | 'calendar' | 'staffing' | 'crm' | 'completed'
   | 'furniture' | 'floorplans' | 'photos'
   | 'supplies' | 'project-supplies';
@@ -660,6 +707,12 @@ export interface AppState {
   activeTab: TabName;
   /** Only set when following a community from Completed Projects. */
   crmCommunityId?: string;
+  crmContactId?: string;
+  moveDayDate?: string;
+  staffingDate?: string;
+  crmRelationships: CrmRelationship[];
+  automationRecords: AutomationRecord[];
+  automationSettings: AutomationSettings;
   teamMembers: TeamMember[];
   lists: ListCategory[];
   phaseTemplates: PhaseTemplate[];

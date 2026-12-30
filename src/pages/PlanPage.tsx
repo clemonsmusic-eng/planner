@@ -7,7 +7,8 @@ import { Card } from '../components/Card';
 import { ExportPlanButton } from '../components/ExportPlanButton';
 import { can } from '../lib/access';
 import { StatusBadge, getScheduleStatusVariant } from '../components/StatusBadge';
-import { formatDateLabel } from '../lib/dateUtils';
+import { formatDateLabel, toISODate } from '../lib/dateUtils';
+import { preferredVisit, publishedMoves } from '../lib/moveDay';
 import { BUDGET_POOLS, poolBudget, poolScheduled, totalBudgetedHours } from '../lib/budgets';
 import { contactSummary, resolveContact } from '../lib/contacts';
 import type { ScheduleResult, TeamHoursSummary, DateOverride, PhaseBudgetHours, ShiftNote, RoleType, ServiceCategory, CrmContact, ProjectContact, LoggedHours } from '../types';
@@ -53,6 +54,8 @@ export function PlanPage() {
   const schedule = activeProject.schedule && activeProject.inputs.status !== 'archived'
     ? reviewStaffing(activeProject, state.teamMembers, bookingContext(state, activeProject.id)).schedule
     : activeProject.schedule;
+  const today = toISODate(new Date());
+  const visit = preferredVisit(publishedMoves([activeProject], state.shiftTimes), activeProject.id, today);
 
   return (
     <>
@@ -117,6 +120,17 @@ export function PlanPage() {
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+          {visit && (
+            <button type="button"
+              className="flex items-center gap-2 w-full min-h-[48px] bg-teal-700 hover:bg-teal-800 rounded-xl px-4 py-3 text-white text-sm text-left"
+              onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'move-day', moveDayDate: visit.date })}>
+              <span className="font-semibold flex-1">Open Move Day</span>
+              <span>{visit.date === today ? 'Today' : formatDateLabel(visit.date)}</span>
+              <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="m7 4 6 6-6 6" />
+              </svg>
+            </button>
+          )}
           {state.scheduleDrafts[activeProject.id] && (
             <button type="button" className="block w-full text-left bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900"
               onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'schedule' })}>
@@ -157,7 +171,7 @@ export function PlanPage() {
                   <MoveDaySnapshotCard
                     schedule={schedule}
                     teamMembers={state.teamMembers}
-                    moveDate={schedule.suggestedDates.moveDay || activeProject.inputs.targetMoveDate}
+                    moveDate={visit?.date || schedule.suggestedDates.moveDay || activeProject.inputs.targetMoveDate}
                   />
                 </div>
                 <div className="space-y-4">

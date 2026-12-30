@@ -1,12 +1,18 @@
 import type { ContactDetails, CrmContact, Project } from '../types';
 
+import { followUpTiming, relatedProjects, type ContactMetrics } from './crmRelationships';
+import { toISODate } from './dateUtils';
+
 export const columns = [
   { key: 'company', label: 'Company', width: 200 },
-  { key: 'name', label: 'Contact', width: 150 },
-  { key: 'contactType', label: 'Type', width: 148 },
-  { key: 'workPhone', label: 'Work phone', width: 143 },
-  { key: 'cellPhone', label: 'Cell phone', width: 143 },
-  { key: 'email', label: 'Email', width: 202 },
+  { key: 'name', label: 'Contact', width: 140 },
+  { key: 'contactType', label: 'Type', width: 132 },
+  { key: 'followUpDate', label: 'Follow-up', width: 136 },
+  { key: 'lastInteraction', label: 'Last contact', width: 140 },
+  { key: 'relationship', label: 'Relationship', width: 146 },
+  { key: 'workPhone', label: 'Work phone', width: 136 },
+  { key: 'cellPhone', label: 'Cell phone', width: 136 },
+  { key: 'email', label: 'Email', width: 176 },
   { key: 'address', label: 'Address', width: 220 },
   { key: 'serviceDescription', label: 'Service', width: 180 },
   { key: 'notes', label: 'Notes', width: 220 },
@@ -14,29 +20,41 @@ export const columns = [
 ] as const;
 
 export type Column = typeof columns[number]['key'];
-export const defaultColumns: Column[] = ['company', 'name', 'contactType', 'workPhone', 'cellPhone', 'email'];
+export const defaultColumns: Column[] = ['company', 'name', 'contactType', 'followUpDate', 'workPhone', 'cellPhone', 'email'];
 export const views = {
   all: 'All contacts',
   community: 'Communities',
   people: 'People',
   linked: 'Linked to projects',
   missing: 'Missing details',
+  overdue: 'Overdue',
+  today: 'Due today',
+  soon: 'Next 7 days',
+  scheduled: 'All follow-ups',
+  duplicates: 'Possible duplicates',
 };
 export type View = keyof typeof views;
 export interface DirectoryOptions {
   query: string;
   view: View;
   type: string;
+  relationship?: string;
   sort: Column;
   descending: boolean;
 }
 export const cleanView: DirectoryOptions = { query: '', view: 'all', type: '', sort: 'company', descending: false };
 
-export function linkedCounts(projects: Project[]) {
+export function linkedCounts(projects: Project[], contacts: CrmContact[] = []) {
   const counts = new Map<string, number>();
   for (const { inputs } of projects) {
     const ids = new Set(inputs.contacts?.map((row) => row.crmId));
     for (const id of ids) if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  // Include community-only project links as in the contact profile, counting a direct link only once.
+  for (const contact of contacts) {
+    if (contact.contactType?.trim().toLowerCase() !== 'community') continue;
+    const count = relatedProjects(contact, projects).length;
+    if (count) counts.set(contact.id, count);
   }
   return counts;
 }
@@ -44,7 +62,8 @@ export function linkedCounts(projects: Project[]) {
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 const digits = (text: string) => text.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-const fields = columns.map(({ key }) => key).filter((key): key is keyof ContactDetails => key !== 'projects');
+const fields = columns.map(({ key }) => key).filter((key): key is keyof ContactDetails =>
+  key !== 'projects' && key !== 'followUpDate' && key !== 'lastInteraction' && key !== 'relationship');
 
 function hasMatch(row: CrmContact, query: string) {
   if (!query) return true;
@@ -56,10 +75,19 @@ function hasMatch(row: CrmContact, query: string) {
   return query.split(' ').every((word) => text.includes(word));
 }
 
-export function directoryRows(contacts: CrmContact[], counts: Map<string, number>, options: DirectoryOptions) {
-  const { type, view, sort, descending } = options;
+export function directoryRows(
+  contacts: CrmContact[], counts: Map<string, number>, options: DirectoryOptions,
+  metrics = new Map<string, ContactMetrics>(), today = toISODate(new Date())
+) {
+  const { type, view, sort, descending, relationship } = options;
+  const extra = (row: CrmContact & Partial<ContactMetrics>) => metrics.get(row.id) ?? row;
   const query = normalize(options.query);
   const filtered = contacts.filter((row) => {
+    const details = extra(row);
+    if (relationship && relationship !== (details.relationship || 'Unset')) return false;
+    if (view === 'duplicates' && !details.duplicate) return false;
+    if (view === 'scheduled' && !details.followUpDate) return false;
+    if (['overdue', 'today', 'soon'].includes(view) && followUpTiming(details.followUpDate ?? '', today) !== view) return false;
     if (type && row.contactType?.trim() !== type) return false;
     if (view === 'community' && normalize(row.contactType || '') !== 'community') return false;
     if (view === 'people' && !row.name?.trim()) return false;
@@ -69,6 +97,7 @@ export function directoryRows(contacts: CrmContact[], counts: Map<string, number
   });
   function value(row: CrmContact) {
     if (sort === 'projects') return String(counts.get(row.id) ?? 0);
+    if (sort === 'followUpDate' || sort === 'lastInteraction' || sort === 'relationship') return extra(row)[sort] || '';
     const text = row[sort]?.trim() || '';
     return sort === 'workPhone' || sort === 'cellPhone' ? digits(text) : text;
   }

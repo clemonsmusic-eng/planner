@@ -2,17 +2,19 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useApp, useBeforeUnload } from '../store/AppContext';
 import type { ContactDetails, CrmContact } from '../types';
 import { contactSummary, emptyContactDetails, projectsUsingContact } from '../lib/contacts';
+import { possibleMatches } from '../lib/crmRelationships';
 import { prepareContactSave, sameContact } from '../lib/crmDirectory';
 
 const fieldStyle = 'mt-1 w-full min-h-[44px] rounded-lg border border-ios-gray-300 bg-white px-3 py-2 text-base font-normal text-teal-950 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100';
 const labelStyle = 'block text-sm font-medium text-teal-900';
 
-export function CrmContactEditor({ original, types, initialType, company, onSaved, onClose }: {
+export function CrmContactEditor({ original, types, initialType, company, onSaved, onDeleted, onClose }: {
   original: CrmContact | null;
   types: string[];
   initialType: string;
   company: string;
   onSaved: (id: string) => void;
+  onDeleted: () => void;
   onClose: () => void;
 }) {
   const { state, dispatch } = useApp();
@@ -26,10 +28,13 @@ export function CrmContactEditor({ original, types, initialType, company, onSave
   const dialog = useRef<HTMLDialogElement>(null);
   const dirty = !sameContact(draft, initial);
   useBeforeUnload(dirty);
+  const matches = possibleMatches(draft, state.crmContacts);
+  const relationship = state.crmRelationships.find(row => row.id === draft.id);
+  const [historyAtOpen] = useState(relationship?.updatedAt);
   const linked = original ? projectsUsingContact(state.projects, original.id) : [];
   const projectNames = linked.map((p) => p.inputs.clientName || p.inputs.projectName || 'Untitled').join(', ');
   const current = state.crmContacts.find((c) => c.id === draft.id);
-  const changed = !!original && (!current || !sameContact(current, original));
+  const changed = !!original && (!current || !sameContact(current, original) || historyAtOpen !== relationship?.updatedAt);
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -68,6 +73,7 @@ export function CrmContactEditor({ original, types, initialType, company, onSave
   function remove() {
     if (!original || changed) return;
     dispatch({ type: 'UPDATE_CRM_CONTACTS', contacts: state.crmContacts.filter((c) => c.id !== original.id) });
+    onDeleted();
     onClose();
   }
 
@@ -125,11 +131,14 @@ export function CrmContactEditor({ original, types, initialType, company, onSave
             <h3 className="text-xl font-semibold break-words">
               {confirmation === 'delete' ? 'Delete ' + contactSummary(initial) + '?' : 'Discard unsaved changes?'}
             </h3>
+            {confirmation === 'delete' && (
+              <p>Deleting this contact also removes its activity history and any pending follow-up.</p>
+            )}
             {confirmation === 'delete' && linked.length > 0 &&
               <p className="p-3 bg-amber-50 rounded-lg break-words text-amber-900">
                 Used by {linked.length} project{linked.length === 1 ? '' : 's'} ({projectNames}). Deleting this contact will break those links.
               </p>}
-            {confirmation === 'delete' && changed && <p>This contact changed elsewhere. Close the editor and review it before deleting.</p>}
+            {confirmation === 'delete' && changed && <p>This contact or its activity history changed elsewhere. Close the editor and review it before deleting.</p>}
             <div className="flex flex-wrap gap-2 font-semibold">
               <button data-keep type="button" className="px-4 py-3 bg-ios-gray-100 rounded-xl" onClick={() => setConfirmation(null)}>Keep editing</button>
               {confirmation === 'delete'
@@ -139,6 +148,11 @@ export function CrmContactEditor({ original, types, initialType, company, onSave
           </section>
         ) : (
           <footer className="px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+12px)] border-t border-ios-gray-200">
+            {relationship?.status === 'Do not contact' && <p className="mb-2 text-xs font-semibold text-red-800">Do not contact</p>}
+            {!!matches.length && <p className="mb-2 text-xs rounded-lg p-2 bg-amber-50 text-amber-900 break-words">
+              <strong>Possible duplicate</strong> · {contactSummary(matches[0].contact)} matches by {matches[0].field}.
+              {matches.length > 1 && ' ' + (matches.length - 1) + ' other possible matches.'} Saving keeps the records separate.
+            </p>}
             {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
             <div className="flex flex-wrap items-center gap-2 font-semibold text-sm">
               {original && <button type="button" onClick={() => setConfirmation('delete')}

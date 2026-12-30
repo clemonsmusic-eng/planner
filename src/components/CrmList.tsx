@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { columns, defaultColumns, type Column, type DirectoryOptions } from '../lib/crmDirectory';
+import { dayLabel, followUpTiming, type ContactMetrics } from '../lib/crmRelationships';
 import { contactSummary } from '../lib/contacts';
 import type { CrmContact } from '../types';
 
@@ -77,7 +78,7 @@ function TypeLabel({ type }: { type: string }) {
 }
 
 function Reach({ value, email = false }: { value: string; email?: boolean }) {
-  const href = email ? 'mailto:' + value : 'tel:' + value.replace(/[^0-9+,#*]/g, '');
+  const href = email ? 'mailto:' + encodeURIComponent(value).replace(/%40/g, '@') : 'tel:' + value.replace(/[^0-9+,#*]/g, '');
   return (
     <a className="text-teal-700 hover:underline hover:text-teal-950 [overflow-wrap:anywhere]" onClick={(e) => e.stopPropagation()} href={href}>
       {value}
@@ -85,16 +86,47 @@ function Reach({ value, email = false }: { value: string; email?: boolean }) {
   );
 }
 
-function cell(row: CrmContact, key: Column, counts: Map<string, number>) {
+function FollowUpDate({ date, today }: { date: string; today: string }) {
+  const when = followUpTiming(date, today);
+  if (!when) return <span className="text-ios-gray-400">—</span>;
+  const color = when === 'overdue' ? 'text-red-800 bg-red-50' : when === 'today' ? 'text-amber-900 bg-amber-50' : 'text-teal-800 bg-teal-50';
+  return <span className={'inline-block text-xs font-semibold px-2 py-1 rounded-md ' + color}>
+    {when === 'today' ? 'Due today' : dayLabel(date)}{when === 'overdue' && ' · Overdue'}
+  </span>;
+}
+
+function Flags({ info }: { info: ContactMetrics }) {
+  return <>
+    {info.relationship === 'Do not contact' && <span className="block font-semibold text-xs text-red-800">Do not contact</span>}
+    {info.duplicate && <span className="block text-xs text-amber-800">Possible duplicate</span>}
+  </>;
+}
+
+function EditButton({ row, onEdit }: { row: CrmContact; onEdit: (row: CrmContact) => void }) {
+  return <button className="size-10 md:size-8 shrink-0 rounded-lg flex items-center justify-center text-slate-500 hover:bg-teal-100 hover:text-teal-800"
+    aria-label={'Edit ' + contactSummary(row)} title="Edit contact" onClick={e => { e.stopPropagation(); onEdit(row); }}>
+    <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+      <path d="m3 21 5-1L21 7l-4-4L4 16zM14 6l4 4" />
+    </svg>
+  </button>;
+}
+
+function cell(row: CrmContact, key: Column, counts: Map<string, number>, info: ContactMetrics, today: string) {
+  if (key === 'followUpDate') return <FollowUpDate date={info.followUpDate} today={today} />;
+  if (key === 'relationship') return info.relationship || '—';
+  if (key === 'lastInteraction') return dayLabel(info.lastInteraction);
   if (key === 'projects') return counts.get(row.id) ?? 0;
   const value = row[key];
   if (!value) return <span className="text-ios-gray-400">—</span>;
   if (key === 'contactType') return <TypeLabel type={value} />;
-  if (key === 'workPhone' || key === 'cellPhone' || key === 'email') return <Reach value={value} email={key === 'email'} />;
+  if (key === 'workPhone' || key === 'cellPhone' || key === 'email') return info.relationship === 'Do not contact' ? <span className="break-words">{value}</span> : <Reach value={value} email={key === 'email'} />;
   return <span className="line-clamp-2 [overflow-wrap:anywhere]" title={value}>{value}</span>;
 }
 
-export function CrmList({ contacts, visible, counts, options, onSort, onEdit }: {
+export function CrmList({ contacts, visible, counts, options, onSort, onEdit, onOpen, metrics, today }: {
+  metrics: Map<string, ContactMetrics>;
+  today: string;
+  onOpen: (row: CrmContact) => void;
   contacts: CrmContact[];
   visible: Column[];
   counts: Map<string, number>;
@@ -105,9 +137,9 @@ export function CrmList({ contacts, visible, counts, options, onSort, onEdit }: 
   const shown = columns.filter((column) => visible.includes(column.key));
   const width = shown.reduce((sum, c) => sum + c.width, 0);
 
-  function edit(element: HTMLElement, row: CrmContact) {
+  function view(element: HTMLElement, row: CrmContact) {
     element.querySelector('button')?.focus({ preventScroll: true });
-    onEdit(row);
+    onOpen(row);
   }
 
   return (
@@ -131,43 +163,53 @@ export function CrmList({ contacts, visible, counts, options, onSort, onEdit }: 
           </tr>
         </thead>
         <tbody className="text-slate-700">
-          {contacts.map((row) => (
-            <tr key={row.id} className="group cursor-pointer" onClick={(e) => edit(e.currentTarget, row)}>
+          {contacts.map((row) => {
+            const info = metrics.get(row.id)!;
+            return <tr key={row.id} className="group cursor-pointer" onClick={(e) => view(e.currentTarget, row)}>
               {shown.map(({ key }) =>
                 <td key={key} className={'border-b border-ios-gray-200 px-3 py-3 bg-white group-hover:bg-teal-50 group-focus-within:bg-teal-50 ' +
                   (key === 'company' ? 'sticky left-0 border-r' : '')}>
                   {key === 'company' ? (
-                    <button className="block text-left text-teal-900 font-semibold hover:underline [overflow-wrap:anywhere]" aria-label={'Edit ' + contactSummary(row)}>
-                      {row.company || row.name || 'Untitled contact'}
-                    </button>
-                  ) : cell(row, key, counts)}
+                    <div className="flex items-center gap-1">
+                      <button className="flex-1 min-w-0 text-left text-teal-900 font-semibold hover:underline [overflow-wrap:anywhere]" aria-label={'View ' + contactSummary(row)}>
+                        {row.company || row.name || 'Untitled contact'}
+                        <Flags info={info} />
+                      </button>
+                      <EditButton row={row} onEdit={onEdit} />
+                    </div>
+                  ) : cell(row, key, counts, info, today)}
                 </td>
               )}
-            </tr>
-          ))}
+            </tr>;
+          })}
         </tbody>
       </table>
       <ul aria-label="CRM contacts" className="md:hidden divide-y divide-ios-gray-200">
-        {contacts.map((row) => (
-          <li key={row.id} className="py-3 px-4 active:bg-teal-50" onClick={(e) => edit(e.currentTarget, row)}>
-            <button className="text-left w-full flex items-center gap-3" aria-label={'Edit ' + contactSummary(row)}>
+        {contacts.map((row) => {
+          const info = metrics.get(row.id)!;
+          return <li key={row.id} className="py-3 px-4 active:bg-teal-50" onClick={(e) => view(e.currentTarget, row)}>
+            <div className="flex items-center gap-2">
+            <button className="text-left flex-1 min-w-0 flex items-center gap-3" aria-label={'View ' + contactSummary(row)}>
               <span className="flex-1 min-w-0 text-sm break-words">
                 <span className="block font-semibold text-[15px]">{row.company || row.name || 'Untitled contact'}</span>
                 <span className="block text-[13px] text-ios-gray-600">{[row.company && row.name, row.contactType].filter(Boolean).join(' · ')}</span>
+                <Flags info={info} />
               </span>
-              <svg aria-hidden="true" className="size-4 text-ios-gray-500" fill="none" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="2"><path d="m7 4 6 6-6 6"/></svg>
             </button>
-            <div className="flex flex-wrap gap-x-4 text-[13px] leading-6">
+            <EditButton row={row} onEdit={onEdit} />
+            </div>
+            {info.followUpDate && <div className="mt-1"><FollowUpDate date={info.followUpDate} today={today} /></div>}
+            {info.relationship !== 'Do not contact' && <div className="flex flex-wrap gap-x-4 text-[13px] leading-6">
               {row.workPhone && <span>Work <Reach value={row.workPhone} /></span>}
               {row.cellPhone && <span>Cell <Reach value={row.cellPhone} /></span>}
               {row.email && <Reach value={row.email} email />}
-            </div>
-            {['address', 'serviceDescription', 'notes', 'projects'].includes(options.sort) &&
+            </div>}
+            {['address', 'serviceDescription', 'notes', 'projects', 'relationship', 'lastInteraction'].includes(options.sort) &&
               <div className="mt-1 text-sm text-slate-600">
-                {options.sort === 'projects' && 'Projects · '}{cell(row, options.sort, counts)}
+                {columns.find(c => c.key === options.sort)?.label} · {cell(row, options.sort, counts, info, today)}
               </div>}
-          </li>
-        ))}
+          </li>;
+        })}
       </ul>
     </>
   );

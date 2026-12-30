@@ -48,6 +48,11 @@ export interface Conflict {
 }
 
 const TEAM = 'teamMembers';
+const primaryKey = (entity: string) => entity === 'appSettings' ? 'key' : 'id';
+// Multiple devices may create or update the same occurrence while offline.
+const protectWorkflow = (entity: string, id: string) =>
+  entity === 'crmRelationships' || entity === 'automationRecords' ||
+  (entity === 'appSettings' && id === 'automation_rules');
 type TeamStatus = 'waiting' | 'checking' | 'confirmed' | 'failed' | 'conflict' | 'unknown';
 
 export interface SyncState {
@@ -185,7 +190,7 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
 
   const baseline = getBaseline(pending.entity, pending.id);
   if (pending.op === 'delete') {
-    const request = supabase.from(entity.table).delete().eq('id', pending.id);
+    const request = supabase.from(entity.table).delete().eq(primaryKey(entity.key), pending.id);
     if (pending.entity !== TEAM) {
       const { error } = await request;
       if (error) throw error;
@@ -222,30 +227,32 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
    * moved it, which is the conflict — reported rather than resolved, because
    * only the person who made both edits knows which one matters.
    */
-  if (entity.version && baseline) {
+  if ((entity.version || protectWorkflow(entity.key, pending.id)) && baseline) {
     const { data, error } = await supabase
       .from(entity.table)
       .update(row)
-      .eq('id', pending.id)
+      .eq(primaryKey(entity.key), pending.id)
       .eq('updated_at', baseline)
       .select('*');
     if (error) throw error;
     if (data && data.length > 0) {
-      if (pending.entity === TEAM && !data[0].updated_at) throw new Error('Missing team save confirmation.');
+      if ((pending.entity === TEAM || protectWorkflow(entity.key, pending.id)) && !data[0].updated_at) {
+        throw new Error('Missing save confirmation.');
+      }
       setBaseline(pending.entity, pending.id, (data[0] as any).updated_at);
       return null;
     }
     return checkRetry(entity, pending, item, index);
   }
 
-  // Without a baseline, a roster save may create a person but must not
-  // replace a person with that ID who already exists on another device.
+  // Deterministic IDs can be created independently on two offline devices.
+  const insertOnly = pending.entity === TEAM || protectWorkflow(entity.key, pending.id);
   const table = supabase.from(entity.table);
-  const { data, error } = await (pending.entity === TEAM ? table.insert(row) : table.upsert(row)).select('*');
-  if (pending.entity === TEAM && error?.code === '23505') return checkRetry(entity, pending, item, index);
+  const { data, error } = await (insertOnly ? table.insert(row) : table.upsert(row)).select('*');
+  if (insertOnly && error?.code === '23505') return checkRetry(entity, pending, item, index);
   if (error) throw error;
-  if (pending.entity === TEAM && !data?.[0]?.updated_at) {
-    throw new Error('The server did not confirm the team save. The change is still on this device.');
+  if (insertOnly && !data?.[0]?.updated_at) {
+    throw new Error('The server did not confirm the save. The change is still on this device.');
   }
   if (data && data[0]) {
     setBaseline(pending.entity, pending.id, (data[0] as any).updated_at);
@@ -255,6 +262,15 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
 
 async function checkRetry(entity: Entity, pending: Pending, item: unknown, index: number) {
   const clash = await readConflict(entity, pending, item);
+  if (clash.theirs && protectWorkflow(entity.key, pending.id)) {
+    const comparable = (value: unknown) => JSON.stringify(entity.toRow(value, index), (key, part) =>
+      key === 'updated_at' ? undefined : part && typeof part === 'object' && !Array.isArray(part)
+        ? Object.fromEntries(Object.entries(part).sort(([a], [b]) => a.localeCompare(b))) : part);
+    if (comparable(item) === comparable(clash.theirs)) {
+      setBaseline(entity.key, pending.id, clash.serverVersion);
+      return null;
+    }
+  }
   // Server committed but the response was lost. Treat an exact retry as
   // successful, including the person's position in the roster.
   if (pending.entity === TEAM && clash.theirs && clash.serverPosition === index &&
@@ -266,7 +282,7 @@ async function checkRetry(entity: Entity, pending: Pending, item: unknown, index
 }
 
 async function readConflict(entity: Entity, pending: Pending, mine: unknown): Promise<Conflict> {
-  const { data, error } = await supabase!.from(entity.table).select('*').eq('id', pending.id).maybeSingle();
+  const { data, error } = await supabase!.from(entity.table).select('*').eq(primaryKey(entity.key), pending.id).maybeSingle();
   if (error) throw error;
   const theirs = data ? entity.fromRow(data) : null;
   return {
@@ -280,7 +296,14 @@ async function readConflict(entity: Entity, pending: Pending, mine: unknown): Pr
 function describe(entity: Entity, mine: any, theirs: any): { mine: string; theirs: string } {
   const line = (v: any) => {
     if (!v) return 'Deleted';
-    const name = v.inputs?.clientName ?? v.name ?? v.company ?? entity.label;
+    if (entity.key === 'appSettings' && v.key === 'automation_rules') {
+      return 'Automation rules · ' + (v.value?.custom?.length ?? 0) + ' custom · ' +
+        (v.value?.disabled?.length ?? 0) + ' disabled · ' + v.value?.horizon + ' days ahead';
+    }
+    const name = v.inputs?.clientName ?? v.name ?? v.company ??
+      (entity.key === 'automationRecords' ? [v.label, v.status, v.until].filter(Boolean).join(' · ') :
+       entity.key === 'crmRelationships' ? [entity.label, v.status, v.followUpDate, v.activities?.length + ' activities'].filter(Boolean).join(' · ') :
+       entity.label);
     const when = v.updatedAt ? new Date(v.updatedAt).toLocaleString() : '';
     return when ? `${name} · edited ${when}` : String(name);
   };
@@ -348,16 +371,31 @@ async function pullAll(session: number, joining = false): Promise<boolean> {
     if (!joining && entity.key === TEAM) continue;
     // Only the collections the user reorders carry a sort column; asking for
     // it on the others is a 400, not an ignored hint.
-    const query = supabase.from(entity.table).select('*');
-    const { data, error } = await (entity.ordered
-      ? query.order('sort_order', { ascending: true })
-      : query);
-    if (error) throw error;
-    const rows = (data ?? []) as Record<string, any>[];
+    const rows: Record<string, any>[] = [];
+    if (['crmContacts', 'crmRelationships', 'automationRecords'].includes(entity.key)) {
+      // Do not silently truncate decisions or contact history at the API row cap.
+      // Page by primary key so edits to earlier pages don't shift later offsets.
+      const pageSize = 500;
+      while (true) {
+        let page = supabase.from(entity.table).select('*').order('id').limit(pageSize);
+        if (rows.length) page = page.gt('id', rows[rows.length - 1].id);
+        const { data, error } = await page;
+        if (error) throw error;
+        rows.push(...(data ?? []));
+        if (!data || data.length < pageSize) break;
+      }
+    } else {
+      const query = supabase.from(entity.table).select('*');
+      const { data, error } = await (entity.ordered
+        ? query.order('sort_order', { ascending: true })
+        : query);
+      if (error) throw error;
+      rows.push(...(data ?? []));
+    }
     const items = rows.map(r => entity.fromRow(r));
     staged.push(() => {
       entity.applyLocal(items);
-      setBaselines(rows.map(r => ({ entity: entity.key, id: String(r.id), version: r.updated_at })));
+      setBaselines(rows.map(r => ({ entity: entity.key, id: String(r[primaryKey(entity.key)]), version: r.updated_at })));
     });
   }
   // No awaits between the last queue check and applying the complete snapshot.
@@ -499,13 +537,14 @@ export async function resolveKeepMine(conflict: Conflict): Promise<void> {
     entry.id === conflict.id && entry.revision === conflict.revision)) return;
   const entity = entityByKey.get(conflict.entity);
   if (!entity) return;
-  const { data, error } = await supabase.from(entity.table).select('updated_at').eq('id', conflict.id).maybeSingle();
+  const { data, error } = await supabase.from(entity.table).select('updated_at').eq(primaryKey(entity.key), conflict.id).maybeSingle();
   if (error) {
     emit({ phase: 'error', error: errorSummary(error), errorDetail: errorDetail(error) });
     return;
   }
-  if (conflict.entity === TEAM && (data?.updated_at !== conflict.serverVersion ||
-      !readOutbox().some((entry) => entry.entity === TEAM && entry.revision === conflict.revision))) {
+  if ((conflict.entity === TEAM || protectWorkflow(entity.key, conflict.id)) &&
+      (data?.updated_at !== conflict.serverVersion || !readOutbox().some(entry =>
+        entry.entity === conflict.entity && entry.id === conflict.id && entry.revision === conflict.revision))) {
     // The user has not reviewed this newer version.
     await sync();
     return;
@@ -560,7 +599,7 @@ export async function uploadEverything(): Promise<void> {
       const { data, error } = await supabase.from(entity.table).upsert(rows).select('*');
       if (error) throw error;
       setBaselines(((data ?? []) as any[]).map((r) => ({
-        entity: entity.key, id: String(r.id), version: r.updated_at,
+        entity: entity.key, id: String(r[primaryKey(entity.key)]), version: r.updated_at,
       })));
     }
     if (session !== generation) return;

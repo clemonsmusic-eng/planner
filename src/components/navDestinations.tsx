@@ -122,11 +122,30 @@ export const NAV_DESTINATIONS: Destination[] = [
     ),
   },
   {
+    tab: 'move-day',
+    label: 'Move Day',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+        <path d="M2 17V5h13v12H9M15 9h4l3 5v3h-2M2 17h3m10 0h1" />
+        <circle cx="7" cy="17" r="2" /><circle cx="18" cy="17" r="2" />
+      </svg>
+    ),
+  },
+  {
     tab: 'staffing',
     label: 'Weekly staffing',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
         <path d="M4 4v16h17M8 15v-4m5 4V5m5 10V8" />
+      </svg>
+    ),
+  },
+  {
+    tab: 'automations',
+    label: 'Automations',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+        <path d="M14 2 4 14h7l-1 8 10-12h-7z" />
       </svg>
     ),
   },

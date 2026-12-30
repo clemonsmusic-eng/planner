@@ -2,15 +2,26 @@ import { useApp } from '../store/AppContext';
 import { Card } from '../components/Card';
 import type { Project, ProjectStatus } from '../types';
 import { formatDateLabel } from '../lib/dateUtils';
-import { can } from '../lib/access';
+import { can, canOpenTab } from '../lib/access';
+import { projectLabel, publishedMoves } from '../lib/moveDay';
+import { useAutomations } from '../lib/useAutomations';
 
 export function HomePage() {
   const { state, dispatch } = useApp();
   const level = state.access.level;
+  const { tasks, today } = useAutomations();
+  const showAutomations = canOpenTab(level, 'automations');
+  const open = tasks.filter(t => t.status === 'open');
+  const counts = [
+    { label: 'Overdue', count: open.filter(t => t.due < today).length, color: 'text-rose-700' },
+    { label: 'Due today', count: open.filter(t => t.due === today).length, color: 'text-teal-800' },
+    { label: 'Urgent', count: open.filter(t => t.critical).length, color: 'text-amber-800' },
+  ];
 
   const activeProjects = state.projects.filter((p) => (p.inputs.status ?? 'active') === 'active');
-
-  const recentActive = [...activeProjects]
+  const moves = publishedMoves(activeProjects, state.shiftTimes).filter(v => v.date === today);
+  const moving = new Set(moves.map(v => v.project.id));
+  const recentActive = activeProjects.filter(p => !moving.has(p.id))
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 5);
 
@@ -45,8 +56,60 @@ export function HomePage() {
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto px-4 py-4 lg:pt-6 space-y-6">
+        {(moves.length > 0 || showAutomations) && (
+          <section>
+            <h2 className="text-sm font-bold text-ios-gray-500 uppercase tracking-wider mb-2">
+              Today · {formatDateLabel(today)}
+            </h2>
+            <div className="space-y-2 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3 lg:items-start">
+              {moves.length > 0 && (
+                <Card className="divide-y divide-ios-gray-200">
+                  {moves.map(({ project, shifts }) => (
+                    <div key={project.id} className="flex gap-2 items-center p-2 pl-3">
+                      <button type="button" aria-label={'Open plan for ' + projectLabel(project)}
+                        className="flex-1 min-w-0 text-left min-h-[44px]" onClick={() => openProject(project)}>
+                        <span className="block font-semibold text-teal-900 text-sm truncate">{projectLabel(project)}</span>
+                        <span className="block text-xs text-ios-gray-600 truncate">
+                          {shifts[0].range.split('–')[0]} · {shifts.length} shift{shifts.length !== 1 && 's'}
+                          {project.inputs.community && ' · ' + project.inputs.community}
+                        </span>
+                      </button>
+                      <button type="button" aria-label={'Move Day for ' + projectLabel(project)}
+                        className="bg-teal-700 text-white text-sm rounded-xl font-semibold min-h-[44px] px-3 hover:bg-teal-800"
+                        onClick={() => {
+                          dispatch({ type: 'SET_ACTIVE_PROJECT', id: project.id });
+                          dispatch({ type: 'SET_ACTIVE_TAB', tab: 'move-day', moveDayDate: today });
+                        }}>
+                        Move Day
+                      </button>
+                    </div>
+                  ))}
+                </Card>
+              )}
+              {showAutomations && (
+                <button type="button" className="w-full bg-white shadow-sm border border-ios-gray-200 rounded-2xl p-3 hover:border-teal-400"
+                  onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'automations' })}>
+                  <span className="flex items-center justify-between text-teal-900 font-semibold text-sm">
+                    Automations
+                    <svg aria-hidden="true" className="size-4 text-teal-700" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="m7 4 6 6-6 6" />
+                    </svg>
+                  </span>
+                  <span className="grid grid-cols-3 divide-x divide-ios-gray-200 mt-2">
+                    {counts.map(({ label, count, color }) => (
+                      <span key={label} className="text-xs text-ios-gray-600">
+                        <span className={'block text-xl font-semibold tabular-nums ' + (count ? color : 'text-ios-gray-500')}>{count}</span>
+                        {label}
+                      </span>
+                    ))}
+                  </span>
+                </button>
+              )}
+            </div>
+          </section>
+        )}
         {/* Recent Active Projects */}
-        <div>
+        {(!moves.length || recentActive.length > 0) && <div>
           <h2 className="text-sm font-bold text-ios-gray-500 uppercase tracking-wider mb-2">
             Recent Active Projects
           </h2>
@@ -76,7 +139,7 @@ export function HomePage() {
               ))}
             </div>
           )}
-        </div>
+        </div>}
 
         {/* Big nav buttons */}
         <div>

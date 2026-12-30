@@ -15,7 +15,8 @@ import { canOpenPage } from '../lib/pageAccess';
 import { useAuth, clampToCeiling } from './AuthContext';
 import { isRemoteEnabled } from '../lib/supabase';
 import { isAdopted, onRemoteChange, sync, start as startSync, stop as stopSync } from '../lib/sync/engine';
-import type { AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, PhaseTemplate, ListCategory, AuctionAppSettings, ProjectStatus, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ServiceCategory, LoggedHours } from '../types';
+import { defaults, normalizeSettings } from '../lib/automationSettings';
+import type { AutomationSettings, AutomationRecord, CrmRelationship, AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, PhaseTemplate, ListCategory, AuctionAppSettings, ProjectStatus, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ServiceCategory, LoggedHours } from '../types';
 import {
   loadProjects, saveProjects,
   loadTeamMembers, saveTeamMembers,
@@ -28,7 +29,8 @@ import {
   loadShiftTimes, saveShiftTimes, DEFAULT_SHIFT_TIMES, saveSupplyCategories,
   loadServices, saveServices,
   loadAccess, saveAccess, type AccessState,
-  loadCrmContacts, saveCrmContacts,
+  loadCrmContacts, saveCrmContacts, loadCrmRelationships, saveCrmRelationships,
+  loadAutomationRecords, saveAutomationRecords, loadAutomationSettings, saveAutomationSettings,
 } from '../lib/storage';
 import { openScheduleDrafts } from '../lib/scheduleDrafts';
 import { preparePublication, prepareSchedules, samePlanningState, stageGenerated } from '../lib/scheduleTransactions';
@@ -40,7 +42,7 @@ import { deleteFile } from '../lib/fileStore';
 // ─── Actions ──────────────────────────────────────────────────────────────────
 
 type Action =
-  | { type: 'SET_ACTIVE_TAB'; tab: TabName; crmCommunityId?: string }
+  | { type: 'SET_ACTIVE_TAB'; tab: TabName; crmCommunityId?: string; crmContactId?: string; moveDayDate?: string; staffingDate?: string }
   | { type: 'SET_PROJECT_LIST_FILTER'; filter: ProjectStatus | 'all' }
   | { type: 'SET_ACTIVE_PROJECT'; id: string | null }
   | { type: 'CREATE_PROJECT'; project: Project }
@@ -75,7 +77,8 @@ export type NewShift = ManualShift;
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'SET_ACTIVE_TAB':
-      return { ...state, activeTab: action.tab, crmCommunityId: action.crmCommunityId };
+      return { ...state, activeTab: action.tab, crmCommunityId: action.crmCommunityId, crmContactId: action.crmContactId,
+        moveDayDate: action.moveDayDate, staffingDate: action.staffingDate };
 
     case 'SET_PROJECT_LIST_FILTER':
       return { ...state, projectListFilter: action.filter === 'all' ? 'active' : action.filter };
@@ -216,8 +219,11 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'UPDATE_CRM_CONTACTS': {
+      const ids = new Set(action.contacts.map(c => c.id));
+      const crmRelationships = state.crmRelationships.filter(r => ids.has(r.id));
+      if (crmRelationships.length !== state.crmRelationships.length) saveCrmRelationships(crmRelationships);
       saveCrmContacts(action.contacts);
-      return { ...state, crmContacts: action.contacts };
+      return { ...state, crmContacts: action.contacts, crmRelationships };
     }
 
     case 'SET_ACCESS': {
@@ -267,7 +273,7 @@ const initialState: AppState = {
   supplyCategories: [],
   shiftTimes: DEFAULT_SHIFT_TIMES,
   services: [],
-  crmContacts: [],
+  crmContacts: [], crmRelationships: [], automationRecords: [], automationSettings: defaults,
   scheduleDrafts: {},
   access: { level: 'team', passcodes: DEFAULT_PASSCODES },
 };
@@ -293,6 +299,10 @@ interface AppContextValue {
   updateDocuments: (projectId: string, fn: (docs: ProjectDocuments) => ProjectDocuments) => void;
   publishSchedule: (projectId: string | string[]) => Promise<boolean>;
   scheduleDraftsStored: boolean;
+  canEditProject: (project: Project) => boolean;
+  saveCrmRelationship: (next: CrmRelationship, original?: CrmRelationship) => boolean;
+  saveAutomationRecord: (row: AutomationRecord) => boolean;
+  updateAutomationSettings: (settings: AutomationSettings) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -367,7 +377,8 @@ function PlannerProvider({ children, owner }: { children: ReactNode; owner: stri
       supplyCategories: loadSupplyCategories(),
       shiftTimes: loadShiftTimes(),
       services: loadServices(),
-      crmContacts: loadCrmContacts(),
+      crmContacts: loadCrmContacts(), crmRelationships: loadCrmRelationships(),
+      automationRecords: loadAutomationRecords(), automationSettings: loadAutomationSettings(),
       access: loadAccess(),
     };
   }
@@ -553,8 +564,51 @@ function PlannerProvider({ children, owner }: { children: ReactNode; owner: stri
     () => ({ ...state.access, level: clampToCeiling(state.access.level, ceiling) }),
     [state.access, ceiling]
   );
+  function canEditProject(project: Project) {
+    if (access.level === 'admin') return true;
+    if (access.level !== 'pm') return false;
+    if (!isRemoteEnabled || ceiling === 'admin' || !project.inputs.projectManagerId) return true;
+    return state.teamMembers.some(m => m.id === project.inputs.projectManagerId && m.profileId === session?.user.id);
+  }
+
+  function saveCrmRelationship(next: CrmRelationship, original?: CrmRelationship) {
+    if (access.level !== 'admin') return false;
+    const current = state.crmRelationships.find(r => r.id === next.id);
+    if (!state.crmContacts.some(c => c.id === next.id) || (current?.updatedAt ?? '') !== (original?.updatedAt ?? '')) {
+      window.alert('This contact changed during editing. Review its latest history before saving.');
+      return false;
+    }
+    const row = { ...next, updatedAt: new Date().toISOString() };
+    const crmRelationships = [...state.crmRelationships.filter(r => r.id !== next.id), row];
+    saveCrmRelationships(crmRelationships);
+    dispatch({ type: 'LOAD_STATE', state: { crmRelationships } });
+    if (isRemoteEnabled && session) void sync();
+    return true;
+  }
+
+  function saveAutomationRecord(row: AutomationRecord) {
+    const project = state.projects.find(p => p.id === row.projectId);
+    if (access.level !== 'admin' && (!project || !canEditProject(project) || !row.id.startsWith('p/' + project.id + '/'))) return false;
+    const automationRecords = [...state.automationRecords.filter(r => r.id !== row.id), { ...row, updatedAt:new Date().toISOString() }];
+    saveAutomationRecords(automationRecords);
+    dispatch({ type:'LOAD_STATE', state:{ automationRecords } });
+    if (isRemoteEnabled && session) void sync();
+    return true;
+  }
+
+  function updateAutomationSettings(settings: AutomationSettings) {
+    if (access.level !== 'admin') return;
+    const automationSettings = normalizeSettings(settings);
+    saveAutomationSettings(automationSettings);
+    dispatch({ type:'LOAD_STATE', state:{ automationSettings } });
+    if (isRemoteEnabled && session) void sync();
+  }
+
   const guarded = useMemo(() => ({
     ...state, access, scheduleDrafts: can(access.level, 'editSchedule') ? state.scheduleDrafts : {},
+    crmRelationships: access.level === 'admin' ? state.crmRelationships : [],
+    automationRecords: access.level === 'admin' ? state.automationRecords : access.level === 'pm'
+      ? state.automationRecords.filter(r => !!r.projectId) : [],
   }), [state, access]);
 
   return (
@@ -563,7 +617,8 @@ function PlannerProvider({ children, owner }: { children: ReactNode; owner: stri
         state: guarded, dispatch: guardedDispatch, confirmLeave, registerDraft, activeProject, generateAndSaveSchedule,
         toggleChecklistItem, setChecklistDueDate, setChecklistNote,
         addChecklistItem, removeChecklistItem, restoreChecklistItems, resetChecklistProgress,
-        updateDocuments, publishSchedule, scheduleDraftsStored,
+        updateDocuments, publishSchedule, scheduleDraftsStored, canEditProject,
+        saveCrmRelationship, saveAutomationRecord, updateAutomationSettings,
       }}
     >
       {children}

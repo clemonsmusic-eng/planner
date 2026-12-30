@@ -1,4 +1,4 @@
-import { parseISO, differenceInCalendarDays, addDays } from 'date-fns';
+import { isValid, parseISO, differenceInCalendarDays, addDays } from 'date-fns';
 import type {
   ChecklistAnchor,
   ChecklistItemState,
@@ -171,6 +171,7 @@ export function computeDueDate(item: ChecklistTemplateItem, project: Project): s
   if (!anchorDate) return null;
 
   const base = parseISO(anchorDate);
+  if (!isValid(base)) return null;
   if (item.offsetDays === 0) return toISODate(base);
   return toISODate(
     item.offsetMode === 'workday'

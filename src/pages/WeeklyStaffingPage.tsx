@@ -201,7 +201,7 @@ const filters = {
 export function WeeklyStaffingPage() {
   const { state, dispatch, publishSchedule } = useApp();
   const today = toISODate(new Date());
-  const [weekOf, setWeekOf] = useState(today);
+  const [weekOf, setWeekOf] = useState(state.staffingDate || today);
   const [preview, setPreview] = useState(false);
   const [filter, setFilter] = useState<keyof typeof filters>('All team');
   const wide = useMediaQuery('(min-width: 1200px)');

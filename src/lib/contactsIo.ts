@@ -336,7 +336,7 @@ interface DuplicateMatch {
 
 type ReviewedContact = ImportedContact & { match: DuplicateMatch | undefined };
 
-function matchKeys(c: ContactDetails): [DuplicateMatch['field'], string][] {
+export function matchKeys(c: ContactDetails): [DuplicateMatch['field'], string][] {
   const clean = (s: string) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const keys: [DuplicateMatch['field'], string][] = [];
   const email = clean(c.email);

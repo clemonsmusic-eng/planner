@@ -79,6 +79,7 @@ const HIDDEN_TABS: Record<AccessLevel, TabName[]> = {
   // A Team Member gets the calendar, the schedule and the plan, and nothing
   // else — the level was defined by what it can see, not by what it can edit.
   team: [
+    'automations',
     'staffing',
     'team',
     'settings',

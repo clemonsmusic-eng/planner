@@ -1,6 +1,6 @@
 import * as store from '../storage';
 import type {
-  AuctionAppSettings, ChecklistTemplateSection, CrmContact, ListCategory,
+  AutomationRecord, AutomationSettings, CrmRelationship, AuctionAppSettings, ChecklistTemplateSection, CrmContact, ListCategory,
   PhaseTemplate, Project, ServiceCategory, ShiftTimeSettings, SupplyItem, TeamMember,
 } from '../../types';
 
@@ -90,6 +90,7 @@ export const teamMembers: Entity<TeamMember> = {
   fromRow: (r) => ({
     id: r.id,
     name: r.name,
+    profileId: r.profile_id ?? null,
     phaseRoles: r.phase_roles,
     availability: r.availability,
     minHoursPerWeek: Number(r.min_hours_per_week),
@@ -246,6 +247,24 @@ const checklistTemplate: Entity<ChecklistTemplateSection> = {
   }),
 };
 
+const crmRelationships: Entity<CrmRelationship> = {
+  key: 'crmRelationships', table: 'crm_relationships', label: 'CRM history', version: true,
+  load: store.loadCrmRelationships, applyLocal: store.saveCrmRelationshipsLocal, id: r => r.id,
+  toRow: r => ({ id:r.id, status:r.status, follow_up_date:r.followUpDate || null, follow_up_note:r.followUpNote,
+    activities:r.activities, updated_at:r.updatedAt }),
+  fromRow: r => ({ id:r.id, status:r.status, followUpDate:r.follow_up_date ?? '', followUpNote:r.follow_up_note,
+    activities:r.activities ?? [], updatedAt:r.updated_at }),
+};
+
+const automationRecords: Entity<AutomationRecord> = {
+  key: 'automationRecords', table: 'automation_actions', label: 'Automation decisions', version: true,
+  load: store.loadAutomationRecords, applyLocal: store.saveAutomationRecordsLocal, id: r => r.id,
+  toRow: r => ({ id:r.id, project_id:r.projectId ?? null, status:r.status, until_date:r.until || null,
+    label:r.label, due:r.due, updated_at:r.updatedAt }),
+  fromRow: r => ({ id:r.id, projectId:r.project_id ?? undefined, status:r.status, until:r.until_date ?? undefined,
+    label:r.label, due:r.due, updatedAt:r.updated_at }),
+};
+
 const crmContacts: Entity<CrmContact> = {
   key: 'crmContacts',
   table: 'crm_contacts',
@@ -284,9 +303,8 @@ const crmContacts: Entity<CrmContact> = {
 };
 
 /*
- * The singletons — shift times and the auction defaults — share one key/value
- * table, so they are modelled as a two-row collection keyed by setting name
- * rather than as two entities with one row each.
+ * Shift times, auction defaults and automation rules share a key/value table.
+ * These rows use the setting name as their primary key.
  */
 interface Setting { key: string; value: unknown }
 
@@ -297,10 +315,12 @@ const appSettings: Entity<Setting> = {
   load: () => [
     { key: 'shift_times', value: store.loadShiftTimes() },
     { key: 'auction', value: store.loadAuctionSettings() },
+    { key: 'automation_rules', value: store.loadAutomationSettings() },
   ],
   applyLocal: (rows) => {
     for (const row of rows) {
       if (row.key === 'shift_times') store.saveShiftTimesLocal(row.value as ShiftTimeSettings);
+      if (row.key === 'automation_rules') store.saveAutomationSettingsLocal(row.value as AutomationSettings);
       if (row.key === 'auction') store.saveAuctionSettingsLocal(row.value as AuctionAppSettings);
     }
   },
@@ -324,7 +344,9 @@ export const ENTITIES: Entity<any>[] = [
   checklistTemplate,
   appSettings,
   crmContacts,
+  crmRelationships,
   projects,
+  automationRecords,
 ];
 
 export const entityByKey = new Map(ENTITIES.map((e) => [e.key, e]));
