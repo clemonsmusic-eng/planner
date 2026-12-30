@@ -14,8 +14,8 @@ import { can, DEFAULT_PASSCODES, fallbackTab } from '../lib/access';
 import { canOpenPage } from '../lib/pageAccess';
 import { useAuth, clampToCeiling } from './AuthContext';
 import { isRemoteEnabled } from '../lib/supabase';
-import { onRemoteChange, start as startSync, stop as stopSync } from '../lib/sync/engine';
-import type { AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, PhaseTemplate, ListCategory, AuctionAppSettings, ProjectStatus, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ShiftNote, ServiceCategory, LoggedHours } from '../types';
+import { isAdopted, onRemoteChange, sync, start as startSync, stop as stopSync } from '../lib/sync/engine';
+import type { AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, PhaseTemplate, ListCategory, AuctionAppSettings, ProjectStatus, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ServiceCategory, LoggedHours } from '../types';
 import {
   loadProjects, saveProjects,
   loadTeamMembers, saveTeamMembers,
@@ -30,7 +30,8 @@ import {
   loadAccess, saveAccess, type AccessState,
   loadCrmContacts, saveCrmContacts,
 } from '../lib/storage';
-import { prepareSchedules, samePlanningState } from '../lib/scheduleTransactions';
+import { openScheduleDrafts } from '../lib/scheduleDrafts';
+import { preparePublication, prepareSchedules, samePlanningState, stageGenerated } from '../lib/scheduleTransactions';
 import { ScheduleReview } from '../components/ScheduleReview';
 import { normalizeChecklist, EMPTY_ITEM_STATE } from '../lib/checklist';
 import { normalizeDocuments, allFileIds } from '../lib/documents';
@@ -44,14 +45,13 @@ type Action =
   | { type: 'SET_ACTIVE_PROJECT'; id: string | null }
   | { type: 'CREATE_PROJECT'; project: Project }
   | { type: 'DELETE_PROJECT'; id: string }
-  | { type: 'SAVE_PLANS'; changes: Project[] }
   | { type: 'UPDATE_TEAM_MEMBERS'; members: TeamMember[] }
   | { type: 'UPDATE_LISTS'; lists: ListCategory[] }
   | { type: 'UPDATE_PHASE_TEMPLATES'; phaseTemplates: PhaseTemplate[] }
   | { type: 'UPDATE_AUCTION_SETTINGS'; settings: AuctionAppSettings }
   | { type: 'UPDATE_CHECKLIST_TEMPLATE'; checklistTemplate: ChecklistTemplateSection[] }
   | { type: 'UPDATE_CHECKLIST'; id: string; checklist: ProjectChecklist }
-  | { type: 'LOAD_STATE'; state: Partial<AppState> }
+  | { type: 'LOAD_STATE'; state: Partial<AppState>; restored?: AppState['scheduleDrafts'] }
   | { type: 'SET_LOCK'; projectId: string; which: 'inputs' | 'schedule'; locked: boolean }
   | { type: 'UPDATE_DOCUMENTS'; projectId: string; documents: ProjectDocuments }
   | { type: 'UPDATE_SUPPLIES'; supplies: SupplyItem[] }
@@ -64,7 +64,6 @@ type Action =
   | { type: 'REPLACE_PROJECT'; project: Project }
   | { type: 'SET_ACCESS'; access: AccessState }
   | { type: 'UPDATE_CRM_CONTACTS'; contacts: CrmContact[] }
-  | { type: 'SET_SHIFT_NOTES'; projectId: string; notes: ShiftNote[] }
   | { type: 'SET_LOGGED_HOURS'; projectId: string; logged: LoggedHours[] };
 
 /** A shift built by hand on the Schedule tab rather than by the generator. */
@@ -108,15 +107,6 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, projects, activeProjectId: newActive, scheduleDrafts };
     }
 
-    case 'SAVE_PLANS': {
-      const changed = new Map(action.changes.map(p => [p.id, p]));
-      const projects = state.projects.map(p => changed.get(p.id) ?? p);
-      const scheduleDrafts = { ...state.scheduleDrafts };
-      for (const id of changed.keys()) delete scheduleDrafts[id];
-      saveProjects(projects);
-      return { ...state, projects, scheduleDrafts };
-    }
-
     case 'UPDATE_TEAM_MEMBERS': {
       return { ...state, teamMembers: action.members };
     }
@@ -150,7 +140,9 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'LOAD_STATE':
-      return { ...state, ...action.state };
+      return action.restored && Object.keys(action.restored).length
+        ? { ...state, ...action.state, scheduleDrafts: { ...action.restored, ...state.scheduleDrafts } }
+        : { ...state, ...action.state };
 
     /**
      * Two tiers, kept consistent here rather than at the call sites.
@@ -200,17 +192,6 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     /** Notes ride on inputs but must not invalidate the generated plan. */
-    case 'SET_SHIFT_NOTES': {
-      const projects = state.projects.map((p) =>
-        p.id === action.projectId
-          ? { ...p, inputs: { ...p.inputs, shiftNotes: action.notes }, updatedAt: new Date().toISOString() }
-          : p
-      );
-      saveProjects(projects);
-      return { ...state, projects };
-    }
-
-    /* Logged hours are a record of what happened, so they never touch the plan. */
     case 'SET_LOGGED_HOURS': {
       const projects = state.projects.map((p) =>
         p.id === action.projectId
@@ -224,7 +205,7 @@ function reducer(state: AppState, action: Action): AppState {
     case 'SET_SCHEDULE_DRAFT': {
       const { id } = action.project;
       const stored = state.projects.find(p => p.id === id);
-      if (!stored || stored.inputs.scheduleLocked) return state;
+      if (!stored || stored.inputs.scheduleLocked || stored.inputs.status === 'archived' || !action.project.schedule) return state;
       const base = state.scheduleDrafts[id]?.base ?? stored;
       return { ...state, scheduleDrafts: { ...state.scheduleDrafts, [id]: { base, edited: action.project } } };
     }
@@ -310,13 +291,29 @@ interface AppContextValue {
   restoreChecklistItems: (projectId: string) => void;
   resetChecklistProgress: (projectId: string) => void;
   updateDocuments: (projectId: string, fn: (docs: ProjectDocuments) => ProjectDocuments) => void;
-  setShiftNote: (projectId: string, phaseId: string, date: string, note: string) => void;
+  publishSchedule: (projectId: string | string[]) => Promise<boolean>;
+  scheduleDraftsStored: boolean;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const owner = useAuth().session?.user.id ?? 'local';
+  return <PlannerProvider owner={owner} key={owner}>{children}</PlannerProvider>;
+}
+
+function PlannerProvider({ children, owner }: { children: ReactNode; owner: string }) {
+  const [{ store, startup }] = useState(() => {
+    const store = openScheduleDrafts(owner);
+    const stored = readStored();
+    return { store, startup: { ...initialState, ...stored, scheduleDrafts: store.take(stored.projects) } };
+  });
+  const [state, dispatch] = useReducer(reducer, startup);
+  const [scheduleDraftsStored, setScheduleDraftsStored] = useState(true);
+  useLayoutEffect(() => {
+    setScheduleDraftsStored(store.write(state.scheduleDrafts));
+  }, [store, state.scheduleDrafts]);
+  useBeforeUnload(!scheduleDraftsStored && Object.keys(state.scheduleDrafts).length > 0);
   const { ceiling, session } = useAuth();
   const draft = useRef<SaveDraft | null>(null);
   const discardDraft = useRef<(() => void) | undefined>();
@@ -332,6 +329,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     else leave();
   }, []);
   const guardedDispatch = useCallback((action: Action) => {
+    if ((action.type === 'SET_SCHEDULE_DRAFT' || action.type === 'DISCARD_DRAFT' || action.type === 'SET_LOCK')
+      && !can(clampToCeiling(state.access.level, ceiling), 'editSchedule')) return;
     if (action.type === 'UPDATE_TEAM_MEMBERS') {
       if (clampToCeiling(state.access.level, ceiling) !== 'admin') return;
       // Persist and enqueue before leaving Team. Reducers may be replayed or
@@ -373,18 +372,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }
 
-  useEffect(() => {
-    dispatch({
-      type: 'LOAD_STATE',
-      state: {
-        ...readStored(),
-        // Nothing is opened for you. Auto-selecting the first stored project
-        // made whichever one happened to be first look like a default.
-        activeProjectId: null,
-      },
-    });
-  }, []);
-
   /*
    * Sync runs only where there is a server and somebody signed in to it.
    *
@@ -395,21 +382,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
    */
   useEffect(() => {
     if (!isRemoteEnabled || !session) return;
-    onRemoteChange((scope) => dispatch({ type: 'LOAD_STATE',
-      state: scope === 'team' ? { teamMembers: loadTeamMembers() } : readStored(),
-    }));
+    onRemoteChange((scope) => {
+      if (scope === 'team') return dispatch({ type: 'LOAD_STATE', state: { teamMembers: loadTeamMembers() } });
+      const data = readStored();
+      dispatch({ type: 'LOAD_STATE', state: data, restored: store.take(data.projects) });
+    });
     void startSync();
     return () => {
       onRemoteChange(null);
       stopSync();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
+  }, [session, store]);
 
   const activeProject =
     state.projects.find((p) => p.id === state.activeProjectId) ?? null;
 
   const [review, setReview] = useState<{
+    publishing: boolean;
     source: AppState;
     prepared: ReturnType<typeof prepareSchedules>;
     resolve: (applied: boolean) => void;
@@ -420,14 +410,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const prepared = prepareSchedules(state, projectId, inputsOverride, batch);
       if (prepared.preview.length > 0) {
-        return await new Promise<boolean>((resolve) => setReview({ source: state, prepared, resolve }));
+        return await new Promise<boolean>((resolve) => setReview({ publishing: false, source: state, prepared, resolve }));
       }
-      dispatch({ type: 'SAVE_PLANS', changes: prepared.changes });
+      applySchedules(prepared.changes, false);
       return true;
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Unable to generate this schedule. No plans were changed.');
       return false;
     }
+  }
+
+  async function publishSchedule(projectId: string | string[]): Promise<boolean> {
+    if (!can(access.level, 'editSchedule') || review) return false;
+    try {
+      if (isRemoteEnabled && !isAdopted()) {
+        throw new Error('This device needs to join sync before it can publish. Your draft is still here. Check Settings → Access → Sync.');
+      }
+      const prepared = preparePublication(guarded, Array.isArray(projectId) ? projectId : [projectId]);
+      return await new Promise<boolean>(resolve => setReview({ publishing: true, source: state, prepared, resolve }));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Unable to publish this schedule.');
+      return false;
+    }
+  }
+
+  function applySchedules(changes: Project[], publishing: boolean) {
+    if (!publishing) {
+      const staged = stageGenerated(state, changes);
+      if (staged.projects.some((p, i) => p !== state.projects[i])) saveProjects(staged.projects);
+      dispatch({ type: 'LOAD_STATE', state: { ...staged, activeTab: 'schedule' } });
+      return;
+    }
+    if (store.changedElsewhere(changes.map(p => p.id))) {
+      throw new Error('A draft changed in another tab during editing. Review the latest version in that tab before publishing.');
+    }
+    const ready = new Map(changes.map(p => [p.id, p]));
+    const projects = state.projects.map(p => ready.get(p.id) ?? p);
+    const scheduleDrafts = { ...state.scheduleDrafts };
+    for (const id of ready.keys()) delete scheduleDrafts[id];
+    // Enqueue before clearing drafts. Start sending while the browser is still open.
+    saveProjects(projects);
+    dispatch({ type: 'LOAD_STATE', state: { projects, scheduleDrafts } });
+    if (isRemoteEnabled && session) void sync();
   }
 
   function finishReview(apply: boolean) {
@@ -437,7 +461,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.alert('Planner data changed during review. Rebuild the preview before saving.');
       apply = false;
     }
-    if (apply) dispatch({ type: 'SAVE_PLANS', changes: review.prepared.changes });
+    if (apply) {
+      try {
+        applySchedules(review.prepared.changes, review.publishing);
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : 'Unable to save the schedule.');
+        apply = false;
+      }
+    }
     review.resolve(apply);
   }
 
@@ -503,24 +534,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Inventory rows and file metadata. Blobs go to IndexedDB via lib/fileStore;
   // only what's small enough for localStorage is written back through here.
 
-  /**
-   * Note against one shift. Stored on inputs beside the other hand edits, so
-   * regenerating the plan doesn't wipe what someone wrote; an empty note drops
-   * the row rather than leaving a blank one behind.
-   */
-  function setShiftNote(projectId: string, phaseId: string, date: string, note: string) {
-    const project = state.projects.find((p) => p.id === projectId);
-    if (!project) return;
-    const existing = project.inputs.shiftNotes ?? [];
-    const rest = existing.filter((n) => !(n.phaseId === phaseId && n.date === date));
-    const trimmed = note.trim();
-    dispatch({
-      type: 'SET_SHIFT_NOTES',
-      projectId,
-      notes: trimmed ? [...rest, { phaseId, date, note: trimmed }] : rest,
-    });
-  }
-
   function updateDocuments(projectId: string, fn: (docs: ProjectDocuments) => ProjectDocuments) {
     const project = state.projects.find((p) => p.id === projectId);
     if (!project) return;
@@ -540,7 +553,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({ ...state.access, level: clampToCeiling(state.access.level, ceiling) }),
     [state.access, ceiling]
   );
-  const guarded = useMemo(() => ({ ...state, access }), [state, access]);
+  const guarded = useMemo(() => ({
+    ...state, access, scheduleDrafts: can(access.level, 'editSchedule') ? state.scheduleDrafts : {},
+  }), [state, access]);
 
   return (
     <AppContext.Provider
@@ -548,12 +563,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         state: guarded, dispatch: guardedDispatch, confirmLeave, registerDraft, activeProject, generateAndSaveSchedule,
         toggleChecklistItem, setChecklistDueDate, setChecklistNote,
         addChecklistItem, removeChecklistItem, restoreChecklistItems, resetChecklistProgress,
-        updateDocuments, setShiftNote,
+        updateDocuments, publishSchedule, scheduleDraftsStored,
       }}
     >
       {children}
       {pending.length > 0 && <LeaveDialog page={state.activeTab} onChoose={resolveLeave} />}
-      {review && <ScheduleReview preview={review.prepared.preview} onFinish={finishReview} />}
+      {review && can(access.level, 'editSchedule') && <ScheduleReview publishing={review.publishing} preview={review.prepared.preview} onFinish={finishReview} />}
     </AppContext.Provider>
   );
 }

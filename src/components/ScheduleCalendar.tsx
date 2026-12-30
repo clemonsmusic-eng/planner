@@ -27,6 +27,8 @@ import type { ScheduleDay, ScheduleEntry } from '../types';
 export interface DragPayload {
   date: string;
   phaseId?: string;
+  /** Recheck the exact crew rows on drop in case a sync replaced this shift. */
+  entryIds?: string[];
   label: string;
   /**
    * Which job the shift belongs to. The project calendar only ever shows one,
@@ -53,17 +55,21 @@ interface DragState {
  */
 export function useShiftDrag(enabled: boolean, onDrop: (payload: DragPayload, toDate: string) => void) {
   const [drag, setDrag] = useState<DragState | null>(null);
-  const pending = useRef<{ payload: DragPayload; x: number; y: number; active: boolean } | null>(null);
+  const pending = useRef<{ pointer: number; payload: DragPayload; x: number; y: number; active: boolean } | null>(null);
   const dropRef = useRef(onDrop);
   dropRef.current = onDrop;
 
   useEffect(() => {
+    if (!enabled) {
+      setDrag(null);
+      return;
+    }
     const dateUnder = (x: number, y: number): string | null =>
       document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-cal-date]')?.dataset.calDate ?? null;
 
     function onMove(e: PointerEvent) {
       const held = pending.current;
-      if (!held) return;
+      if (!held || held.pointer !== e.pointerId) return;
       // A press only becomes a drag past a few pixels, so tapping a card to
       // collapse it still reads as a tap.
       if (!held.active) {
@@ -74,25 +80,39 @@ export function useShiftDrag(enabled: boolean, onDrop: (payload: DragPayload, to
       setDrag({ payload: held.payload, x: e.clientX, y: e.clientY, over: dateUnder(e.clientX, e.clientY) });
     }
 
+    function cancel() {
+      pending.current = null;
+      setDrag(null);
+    }
+
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape') cancel();
+    }
+
     function onUp(e: PointerEvent) {
       const held = pending.current;
-      pending.current = null;
-      if (held?.active) {
+      if (!held || held.pointer !== e.pointerId) return;
+      cancel();
+      if (held.active) {
         const to = dateUnder(e.clientX, e.clientY);
         if (to && to !== held.payload.date) dropRef.current(held.payload, to);
       }
-      setDrag(null);
     }
 
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('keydown', escape);
+    window.addEventListener('blur', cancel);
     return () => {
+      pending.current = null;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('keydown', escape);
+      window.removeEventListener('blur', cancel);
     };
-  }, []);
+  }, [enabled]);
 
   /** Spread onto whatever should be grabbable. */
   const dragHandle = useCallback(
@@ -100,8 +120,8 @@ export function useShiftDrag(enabled: boolean, onDrop: (payload: DragPayload, to
       enabled
         ? {
             onPointerDown: (e: React.PointerEvent) => {
-              if (e.button !== 0) return;
-              pending.current = { payload, x: e.clientX, y: e.clientY, active: false };
+              if (e.button !== 0 || !e.isPrimary) return;
+              pending.current = { pointer: e.pointerId, payload, x: e.clientX, y: e.clientY, active: false };
             },
             // Stops iPadOS scrolling the list out from under the gesture.
             style: { touchAction: 'none' as const, cursor: 'grab' as const },
@@ -111,6 +131,14 @@ export function useShiftDrag(enabled: boolean, onDrop: (payload: DragPayload, to
   );
 
   return { drag, dragHandle };
+}
+
+export function DragGrip() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 10 16" fill="currentColor" className="hidden lg:block w-2.5 h-4 shrink-0 opacity-65">
+      {[3, 8, 13].map(y => <g key={y}><circle cx="2.5" cy={y} r="1.4" /><circle cx="7.5" cy={y} r="1.4" /></g>)}
+    </svg>
+  );
 }
 
 /** The pill that follows the pointer. Rendered by the page, above everything. */
@@ -215,6 +243,7 @@ export function ScheduleCalendar({
   dropDate,
   dragging,
   disabled,
+  dragHandle,
   externalByDate,
 }: {
   days: ScheduleDay[];
@@ -225,6 +254,7 @@ export function ScheduleCalendar({
   dropDate: string | null;
   dragging: boolean;
   disabled: boolean;
+  dragHandle?: (payload: DragPayload) => Record<string, unknown>;
   /** Other projects' shifts by ISO date — only passed when the toggle is on. */
   externalByDate?: Map<string, ExternalCalShift[]> | null;
 }) {
@@ -300,7 +330,7 @@ export function ScheduleCalendar({
         {cells.map((cell) => {
           const iso = format(cell, 'yyyy-MM-dd');
           const day = byDate.get(iso);
-          const phases = day ? [...new Map(day.entries.map((e) => [e.phaseId, e])).values()] : [];
+          const phases = day ? [...new Map(day.entries.map((e) => [e.phaseId + '/' + e.shift, e])).values()] : [];
           if (compact) {
             return isSameMonth(cell, month)
               ? <PhoneDay key={iso} date={cell} phases={phases} selected={activeDate === iso} onPickDate={onPickDate} />
@@ -308,15 +338,10 @@ export function ScheduleCalendar({
           }
           const isDrop = dropDate === iso;
           const weekend = isWeekend(cell);
-          /*
-           * This project's shifts come first and keep their two slots; other
-           * projects' shifts fill whatever pill space is left, and the rest
-           * fold into the "+n more" count.
-           */
+          // Keep each draggable shift in view. Other projects fill any spare slots.
           const extras = externalByDate?.get(iso) ?? [];
-          const own = phases.slice(0, 2);
-          const extShown = extras.slice(0, Math.max(0, 2 - own.length));
-          const hiddenCount = phases.length - own.length + extras.length - extShown.length;
+          const extShown = extras.slice(0, Math.max(0, 2 - phases.length));
+          const hiddenCount = extras.length - extShown.length;
 
           return (
             <div
@@ -341,19 +366,28 @@ export function ScheduleCalendar({
               >
                 {format(cell, 'd')}
               </span>
-              {own.map((e) => {
+              {phases.map((e) => {
                 const { visit, work } = phaseParts(e.phaseName);
+                const movable = !disabled && dragHandle;
+                const shiftLabel = `${e.phaseName} · ${e.shift}`;
                 return (
-                  <span
-                    key={e.phaseId}
-                    className="flex items-center gap-0.5 text-[9px] leading-tight font-semibold px-1 py-0.5 rounded bg-teal-100 text-teal-800 min-w-0"
-                    title={e.phaseName}
+                  <button
+                    type="button"
+                    key={e.phaseId + '/' + e.shift}
+                    {...(movable ? dragHandle({
+                      date: iso, phaseId: e.phaseId, label: shiftLabel,
+                      entryIds: day?.entries.filter(row => row.phaseId === e.phaseId && row.shift === e.shift).map(row => row.id),
+                    }) : {})}
+                    className="flex flex-col items-stretch text-[10px] leading-tight font-semibold px-0.5 py-0.5 rounded bg-teal-100 text-teal-800 min-w-0 overflow-hidden select-none"
+                    title={shiftLabel}
+                    aria-label={`${shiftLabel} · ${iso} · Show in list`}
                   >
-                    {visit && (
-                      <span className="flex-shrink-0 px-1 rounded bg-teal-700 text-white tabular-nums">{visit}</span>
-                    )}
-                    <span className="truncate">{work}</span>
-                  </span>
+                    <span className="flex items-center justify-center gap-0.5 text-[9px]">
+                      {movable && <DragGrip />}
+                      {e.shift === 'Full Day' ? 'Full' : e.shift}
+                    </span>
+                    <span className="truncate">{visit ? `${visit} ` : ''}{work.replace(/^(AM|PM) /i, '')}</span>
+                  </button>
                 );
               })}
               {extShown.map((x, i) => (
@@ -375,8 +409,8 @@ export function ScheduleCalendar({
 
       {!compact && <p className="mt-3 text-[11px] leading-snug text-ios-gray-500">
         {disabled
-          ? 'The schedule is locked. Unlock it to move shifts.'
-          : 'Drag a shift from the list onto a day to change its date. Nothing else about the shift changes.'}
+          ? 'Read-only schedule. Select a shift to see its details.'
+          : 'Drag a shift from the calendar or list to another day. Its time, crew and notes stay the same.'}
       </p>}
     </section>
   );

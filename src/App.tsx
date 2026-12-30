@@ -5,6 +5,7 @@ import { MenuProvider } from './components/MenuContext';
 import { AddShiftProvider } from './components/AddShiftContext';
 import { ProjectDocsProvider } from './components/ProjectDocsContext';
 import { Navigation } from './components/Navigation';
+import { ScheduleSyncNotice } from './components/ScheduleSyncNotice';
 import { Sidebar } from './components/Sidebar';
 import { HamburgerMenu } from './components/HamburgerMenu';
 import { HomePage } from './pages/HomePage';
@@ -16,6 +17,7 @@ import { PlanPage } from './pages/PlanPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { ChecklistPage } from './pages/ChecklistPage';
 import { SettingsPage, TeamPage } from './pages/SettingsPage';
+import { WeeklyStaffingPage } from './pages/WeeklyStaffingPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { ProjectInventoryPage } from './pages/ProjectInventoryPage';
 import { FloorPlansPage } from './pages/FloorPlansPage';
@@ -40,6 +42,7 @@ function AppContent() {
       case 'team':      return canOpenPage(state.access.level, 'team') && <TeamPage />;
       case 'settings':  return canOpenPage(state.access.level, 'settings') && <SettingsPage />;
       case 'calendar':  return <CalendarPage />;
+      case 'staffing':  return canOpenPage(state.access.level, 'staffing') && <WeeklyStaffingPage />;
       case 'completed': return null;
       case 'crm':       return canOpenPage(state.access.level, 'crm') && <CrmPage key={state.crmCommunityId} />;
       case 'furniture': return <ProjectInventoryPage key={state.activeProjectId} />;
@@ -62,6 +65,7 @@ function AppContent() {
     <div className="flex flex-col h-screen h-[100dvh] overflow-hidden bg-ios-gray-100 lg:pl-64">
       <HamburgerMenu />
       <Sidebar />
+      {state.access.level !== 'team' && ['schedule', 'calendar', 'staffing'].includes(state.activeTab) && <ScheduleSyncNotice />}
       {/*
         Page area. On a phone it leaves room for the bottom bar; on desktop the
         bar is gone, so the padding goes with it and the sidebar takes its space

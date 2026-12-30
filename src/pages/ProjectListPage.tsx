@@ -85,6 +85,7 @@ export function ProjectListPage() {
     return (
       <ProjectCard
         key={project.id}
+        hasDraft={!!state.scheduleDrafts[project.id]}
         project={project.schedule && project.inputs.status !== 'archived'
           ? reviewStaffing(project, state.teamMembers, bookingContext(state, project.id)) : project}
         onSelect={() => handleSelectProject(project)}
@@ -158,12 +159,13 @@ export function ProjectListPage() {
 }
 
 function ProjectCard({
-  project,
+  project, hasDraft,
   onSelect,
   onDelete,
   isDeleting,
 }: {
   project: Project;
+  hasDraft: boolean;
   onSelect: () => void;
   /** Null when this level may not delete, which hides the control. */
   onDelete: ((e: React.MouseEvent) => void) | null;
@@ -182,6 +184,7 @@ function ProjectCard({
               <h2 className="font-semibold text-teal-900 text-base leading-tight">
                 {clientName}
               </h2>
+              {hasDraft && <p className="text-xs font-semibold text-amber-800 mt-1">Private schedule draft</p>}
               {inputs.projectName && (
                 <p className="text-sm text-ios-gray-600 mt-0.5">{inputs.projectName}</p>
               )}

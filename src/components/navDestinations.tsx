@@ -122,6 +122,15 @@ export const NAV_DESTINATIONS: Destination[] = [
     ),
   },
   {
+    tab: 'staffing',
+    label: 'Weekly staffing',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+        <path d="M4 4v16h17M8 15v-4m5 4V5m5 10V8" />
+      </svg>
+    ),
+  },
+  {
     tab: 'crm',
     label: 'CRM',
     icon: (

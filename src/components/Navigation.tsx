@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { canOpenTab } from '../lib/access';
+import { can, canOpenTab } from '../lib/access';
 import { useApp } from '../store/AppContext';
 import { useMenu } from './MenuContext';
 import { useAddShift } from './AddShiftContext';
@@ -80,6 +80,8 @@ export function Navigation() {
     ? state.projects.find(p => p.id === state.activeProjectId)
     : null;
   const hasProject = !!activeProject;
+  const allowAdd = can(level, 'editSchedule') && activeProject && !activeProject.inputs.scheduleLocked
+    && activeProject.inputs.status !== 'archived';
   // Blank rather than a stand-in name: a project that hasn't been filled in
   // yet has no name to show, and inventing one makes it look like it does.
   const projectName = activeProject
@@ -127,7 +129,7 @@ export function Navigation() {
   function onTabClick(tab: TabName) {
     if (tab === 'schedule') {
       if (state.activeTab === 'schedule') {
-        addShift.toggleMenu();
+        if (allowAdd) addShift.toggleMenu();
         return;
       }
       addShift.closeMenu();
@@ -270,7 +272,7 @@ export function Navigation() {
         above it while its click-catcher sits below and leaves the Schedule tab
         live for the second tap that closes it.
       */}
-      {addShift.menuOpen && (
+      {allowAdd && addShift.menuOpen && (
         <div className="lg:hidden fixed inset-0 z-[45]" onClick={addShift.closeMenu} aria-hidden="true" />
       )}
       <div

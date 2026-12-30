@@ -15,11 +15,11 @@ import {
 import { useApp } from '../store/AppContext';
 import { shiftTimeRange } from '../lib/dateUtils';
 import { startTimeLookup } from '../lib/shiftStartTimes';
-import { DragGhost, useShiftDrag, type DragPayload } from '../components/ScheduleCalendar';
+import { DragGhost, DragGrip, useShiftDrag, type DragPayload } from '../components/ScheduleCalendar';
 import { ShiftEditSheet, type ShiftEditValues } from '../components/ShiftEditSheet';
-import { bookingContext, checkedEdit } from '../lib/scheduleTransactions';
+import { workingScheduleState } from '../lib/scheduleTransactions';
 import { staffingSummary } from '../lib/staffing';
-import { applyShiftEdit, shiftEditIssue } from '../lib/applyShiftEdit';
+import { calendarEdit, calendarEditable, hourColumns } from '../lib/calendarShifts';
 import { can } from '../lib/access';
 import { useIsWideLayout } from '../lib/useMediaQuery';
 import type { Project, TeamMember, ExperienceLevel, ShiftTimeSettings } from '../types';
@@ -46,6 +46,8 @@ interface CalendarJob {
   experienceCategory: 'packAndSort' | 'cleanout' | null;
   hours: number;
   isArchived: boolean;
+  editable: boolean;
+  draft: boolean;
   /** The PM who owns the job, not whoever the scheduler put on this shift. */
   projectManagerName: string | null;
   originAddress: string;
@@ -89,7 +91,7 @@ function buildColorMap(projects: Project[]): Map<string, number> {
 }
 
 /** Aggregate schedule entries into one job per (project, phase, shift, date). */
-function buildJobs(projects: Project[], teamMemberMap: Map<string, TeamMember>): CalendarJob[] {
+function buildJobs(projects: Project[], teamMemberMap: Map<string, TeamMember>, editable: Set<string>, drafts: Set<string>): CalendarJob[] {
   const jobs: CalendarJob[] = [];
 
   for (const project of projects) {
@@ -126,6 +128,8 @@ function buildJobs(projects: Project[], teamMemberMap: Map<string, TeamMember>):
             experienceCategory: expCat,
             hours: entry.hours,
             isArchived,
+            editable: editable.has(project.id),
+            draft: drafts.has(project.id),
             projectManagerName: pmName,
             originAddress: project.inputs.originAddress ?? '',
             destinationAddress: project.inputs.destinationAddress ?? '',
@@ -141,8 +145,8 @@ function buildJobs(projects: Project[], teamMemberMap: Map<string, TeamMember>):
         job.entryIds.push(entry.id);
         if (entry.assignedMember && !job.memberIds.includes(entry.assignedMember)) {
           job.memberIds.push(entry.assignedMember);
-          if (entry.assignedMemberName) job.memberNames.push(entry.assignedMemberName);
           const member = teamMemberMap.get(entry.assignedMember);
+          job.memberNames.push(member?.name || entry.assignedMemberName || 'Unknown member');
           const expLevel = expCat && member?.experience ? member.experience[expCat] : null;
           job.memberExperiences.push(expLevel);
         }
@@ -176,18 +180,37 @@ function applyFilters(
 
 // ─── Job Card ─────────────────────────────────────────────────────────────────
 
+type Handle = (payload: DragPayload) => Record<string, unknown>;
+type CalendarActions = {
+  dragHandle: Handle;
+  dropDate: string | null;
+  onOpen: (job: CalendarJob) => void;
+};
+
+function jobHandle(job: CalendarJob, handle: Handle) {
+  if (!job.editable) return {};
+  return handle({
+    date: job.date, phaseId: job.phaseId, projectId: job.projectId, entryIds: job.entryIds,
+    label: `${job.projectName} · ${job.phaseName} · ${job.shift}`,
+  });
+}
+
+function jobTitle(job: CalendarJob) {
+  return [job.projectName, job.phaseName, job.shift, job.draft && 'Private draft', job.editable ? 'Edit shift' : 'View plan'].filter(Boolean).join(' · ');
+}
+
+function DraftBadge() {
+  return <span className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-900">Draft</span>;
+}
+
 function JobCard({
   job,
   colorIdx,
-  onDoubleClick,
-  onDragStart,
-  isDragging,
+  onOpen,
 }: {
   job: CalendarJob;
   colorIdx: number;
-  onDoubleClick?: () => void;
-  onDragStart?: () => void;
-  isDragging?: boolean;
+  onOpen: () => void;
 }) {
   const c = job.isArchived
     ? { bg: 'bg-ios-gray-100', text: 'text-ios-gray-400', border: 'border-gray-200' }
@@ -195,18 +218,15 @@ function JobCard({
   const shiftLabel = job.shift === 'Full Day' ? 'Full' : job.shift;
 
   return (
-    <div
-      draggable={!job.isArchived}
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = 'move';
-        onDragStart?.();
-      }}
-      onDoubleClick={onDoubleClick}
-      className={`rounded-xl px-3 py-2.5 border cursor-grab active:cursor-grabbing select-none transition-opacity ${c.bg} ${c.border} ${isDragging ? 'opacity-40' : ''}`}
+    <button
+      type="button"
+      aria-label={jobTitle(job)}
+      onClick={onOpen}
+      className={`w-full text-left rounded-xl px-3 py-2.5 border ${c.bg} ${c.border}`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <p className={`text-xs font-bold truncate ${c.text}`}>{job.phaseName}</p>
+          <p className={`text-xs font-bold truncate ${c.text}`}>{job.phaseName} {job.draft && <DraftBadge />}</p>
           <p className={`text-xs truncate mt-0.5 ${job.isArchived ? 'text-ios-gray-400' : 'text-teal-700'}`}>{job.projectName}</p>
           {job.memberNames.length > 0 && (
             <div className="mt-0.5 space-y-0.5">
@@ -232,9 +252,10 @@ function JobCard({
         <div className="flex-shrink-0 text-right">
           <span className={`text-[10px] font-semibold ${c.text}`}>{shiftLabel}</span>
           <p className="text-[10px] text-ios-gray-500">{job.hours}h/ea</p>
+          <span className="text-[11px] font-semibold text-teal-800 underline">{job.editable ? 'Edit shift' : 'View plan'}</span>
         </div>
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -244,35 +265,18 @@ function DayView({
   date,
   jobs,
   colorMap,
-  dragJob,
-  dragOverDate,
-  onJobDoubleClick,
-  onJobDragStart,
-  onDayDragOver,
-  onDayDrop,
+  onOpen,
 }: {
   date: Date;
   jobs: CalendarJob[];
   colorMap: Map<string, number>;
-  dragJob: CalendarJob | null;
-  dragOverDate: string | null;
-  onJobDoubleClick: (job: CalendarJob) => void;
-  onJobDragStart: (job: CalendarJob) => void;
-  onDayDragOver: (dateStr: string) => void;
-  onDayDrop: (dateStr: string) => void;
+  onOpen: (job: CalendarJob) => void;
 }) {
-  const dateStr = format(date, 'yyyy-MM-dd');
   const dayJobs = jobsForDate(jobs, date);
-  const isDropTarget = dragOverDate === dateStr && dragJob?.date !== dateStr;
 
   if (dayJobs.length === 0) {
     return (
-      <div
-        className={`flex flex-col items-center justify-center py-16 gap-2 text-center px-6 transition-colors ${isDropTarget ? 'bg-teal-50' : ''}`}
-        onDragOver={(e) => { e.preventDefault(); onDayDragOver(dateStr); }}
-        onDrop={() => onDayDrop(dateStr)}
-        onDragLeave={() => onDayDragOver('')}
-      >
+      <div className="flex flex-col items-center justify-center py-16 gap-2 text-center px-6">
         <div className="w-12 h-12 bg-ios-gray-100 rounded-full flex items-center justify-center mb-1">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6 text-ios-gray-400">
             <path fillRule="evenodd" d="M6.75 2.25A.75.75 0 017.5 3v1.5h9V3A.75.75 0 0118 3v1.5h.75a3 3 0 013 3v11.25a3 3 0 01-3 3H5.25a3 3 0 01-3-3V7.5a3 3 0 013-3H6V3a.75.75 0 01.75-.75zm13.5 9a1.5 1.5 0 00-1.5-1.5H5.25a1.5 1.5 0 00-1.5 1.5v7.5a1.5 1.5 0 001.5 1.5h13.5a1.5 1.5 0 001.5-1.5v-7.5z" clipRule="evenodd" />
@@ -298,9 +302,7 @@ function DayView({
               key={i}
               job={j}
               colorIdx={colorMap.get(j.projectId) ?? 0}
-              onDoubleClick={() => onJobDoubleClick(j)}
-              onDragStart={() => onJobDragStart(j)}
-              isDragging={dragJob?.projectId === j.projectId && dragJob?.phaseId === j.phaseId && dragJob?.date === j.date && dragJob?.shift === j.shift}
+              onOpen={() => onOpen(j)}
             />
           ))}
         </div>
@@ -308,12 +310,7 @@ function DayView({
     ) : null;
 
   return (
-    <div
-      className={`px-4 py-4 space-y-4 transition-colors ${isDropTarget ? 'bg-teal-50' : ''}`}
-      onDragOver={(e) => { e.preventDefault(); onDayDragOver(dateStr); }}
-      onDrop={() => onDayDrop(dateStr)}
-      onDragLeave={() => onDayDragOver('')}
-    >
+    <div className="px-4 py-4 space-y-4">
       {section('AM', am)}
       {section('PM', pm)}
       {section('Full Day', full)}
@@ -339,15 +336,7 @@ function weekdaysOnly(all: Date[], worked: (d: Date) => boolean): Date[] {
   return all.some((d) => isWeekend(d) && worked(d)) ? all : all.filter((d) => !isWeekend(d));
 }
 
-/**
- * The hours an hourly week grid draws, and how tall each one is.
- *
- * Eight to seven: the span a moving crew actually works. The grid used to
- * start at six and spend a fifth of its height on two hours nothing is ever
- * scheduled in. A shift starting earlier than this is not hidden — it is
- * pinned to the top of the grid and shortened to match, so it still reads as
- * something that began before the day shown.
- */
+/** Expand the usual grid if an early or late shift needs more room. */
 const HOUR_START = 8;
 const HOUR_END = 20;
 const HOUR_PX = 56;
@@ -370,14 +359,15 @@ function WeekHourView({
   colorMap,
   shiftTimes,
   onSelectDay,
-  onJobDoubleClick,
-}: {
+  onOpen,
+  dragHandle,
+  dropDate,
+}: CalendarActions & {
   date: Date;
   jobs: CalendarJob[];
   colorMap: Map<string, number>;
   shiftTimes: ShiftTimeSettings;
   onSelectDay: (d: Date) => void;
-  onJobDoubleClick: (job: CalendarJob) => void;
 }) {
   const weekStart = startOfWeek(date, { weekStartsOn: 0 });
   const days = weekdaysOnly(
@@ -385,7 +375,6 @@ function WeekHourView({
     (d) => jobsForDate(jobs, d).length > 0
   );
   const today = new Date();
-  const hours = Array.from({ length: HOUR_END - HOUR_START }, (_, i) => HOUR_START + i);
   const columns = `3.5rem repeat(${days.length}, 1fr)`;
 
   /** Where a shift starts, in minutes past midnight. */
@@ -393,6 +382,12 @@ function WeekHourView({
     const [h, m] = (override || (shift === 'PM' ? shiftTimes.pm : shiftTimes.am)).split(':').map(Number);
     return (Number.isFinite(h) ? h : 9) * 60 + (Number.isFinite(m) ? m : 0);
   };
+  const intervals = days.map(day => jobsForDate(jobs, day).map(item => ({
+    item, start: startMinutes(item.shift, item.startTime) / 60, duration: Math.max(item.hours, 0.5),
+  })));
+  const firstHour = Math.floor(Math.min(HOUR_START, ...intervals.flat().map(i => i.start)));
+  const lastHour = Math.ceil(Math.max(HOUR_END, ...intervals.flat().map(i => i.start + i.duration)));
+  const hours = Array.from({ length: lastHour - firstHour }, (_, i) => firstHour + i);
 
   return (
     <div className="overflow-x-auto">
@@ -403,6 +398,7 @@ function WeekHourView({
           {days.map((day) => (
             <button
               key={day.toISOString()}
+              data-cal-date={format(day, 'yyyy-MM-dd')}
               onClick={() => onSelectDay(day)}
               className={`flex flex-col items-center py-2 gap-0.5 active:bg-ios-gray-50 ${
                 isWeekend(day) ? 'bg-ios-gray-50' : ''
@@ -435,49 +431,54 @@ function WeekHourView({
             ))}
           </div>
 
-          {days.map((day) => {
+          {days.map((day, index) => {
             const dateStr = format(day, 'yyyy-MM-dd');
-            const dayJobs = jobsForDate(jobs, day);
+            const positioned = hourColumns(intervals[index].map(({ item, start, duration }) => ({
+              item, top: (start - firstHour) * HOUR_PX, height: duration * HOUR_PX,
+            })));
             return (
               <div
                 key={day.toISOString()}
-                className={`relative border-r border-ios-gray-100 ${isWeekend(day) ? 'bg-ios-gray-50' : 'bg-white'}`}
+                data-cal-date={dateStr}
+                className={`relative border-r border-ios-gray-100 ${dropDate === dateStr
+                  ? 'bg-teal-50 ring-2 ring-inset ring-teal-500' : isWeekend(day) ? 'bg-ios-gray-50' : 'bg-white'}`}
                 style={{ height: hours.length * HOUR_PX }}
               >
                 {hours.map((h) => (
                   <div key={h} className="border-b border-ios-gray-100" style={{ height: HOUR_PX }} />
                 ))}
 
-                {dayJobs.map((j, i) => {
-                  const start = startMinutes(j.shift, j.startTime);
-                  const top = ((start - HOUR_START * 60) / 60) * HOUR_PX;
-                  // Clipped at the top rather than pushed off it, and short by
-                  // however much was clipped so the end still lands right.
-                  const clipped = Math.max(-top, 0);
-                  const height = Math.max((j.hours || 1) * HOUR_PX - clipped, 28);
+                {positioned.map(({ item: j, top, height, column, columns: count }) => {
                   const c = j.isArchived
                     ? { bg: 'bg-ios-gray-100', border: 'border-gray-200', text: 'text-ios-gray-400' }
                     : PROJECT_COLORS[(colorMap.get(j.projectId) ?? 0) % PROJECT_COLORS.length];
                   return (
-                    <div
-                      key={`${dateStr}-${i}`}
-                      onDoubleClick={() => onJobDoubleClick(j)}
-                      title={`${j.projectName} — ${j.phaseName}`}
-                      className={`absolute left-0.5 right-0.5 rounded border overflow-hidden px-1 py-0.5 ${c.bg} ${c.border}`}
-                      style={{ top: Math.max(top, 0), height }}
-                    >
-                      <p className={`text-[10px] font-bold leading-tight truncate ${c.text}`}>{j.projectName}</p>
-                      <p className={`text-[9px] font-semibold leading-tight truncate ${c.text}`}>
-                        {j.phaseName.split(':').pop()!.trim()}
-                      </p>
-                      <p className="text-[9px] text-ios-gray-600 leading-tight truncate">
-                        {shiftTimeRange(j.shift, j.hours, shiftTimes, j.startTime)}
-                      </p>
-                      {j.memberNames.length > 0 && height > 70 && (
-                        <p className="text-[9px] text-ios-gray-600 leading-tight truncate">
-                          {j.memberNames.join(', ')}
-                        </p>
-                      )}
+                    <div key={j.projectId + j.entryIds[0]} className="absolute p-px"
+                      style={{ top, height, left: `${100 * column / count}%`, width: `${100 / count}%` }}>
+                      <button
+                        {...jobHandle(j, dragHandle)}
+                        onClick={() => onOpen(j)}
+                        title={jobTitle(j)}
+                        aria-label={jobTitle(j)}
+                        className={`w-full h-full flex flex-col gap-0.5 items-stretch text-left rounded border overflow-hidden select-none p-1 ${c.bg} ${c.border}`}
+                      >
+                        <span className="flex gap-1 items-center shrink-0">
+                          {j.editable && <DragGrip />}
+                          <span className={`text-xs font-bold leading-tight truncate ${c.text}`}>{j.projectName}</span>
+                        </span>
+                        <span className={`text-[11px] font-semibold leading-tight truncate ${c.text}`}>
+                          {j.phaseName.split(':').pop()!.trim()}
+                        </span>
+                        <span className="text-[11px] text-ios-gray-600 leading-tight truncate">
+                          {shiftTimeRange(j.shift, j.hours, shiftTimes, j.startTime)}
+                        </span>
+                        {j.memberNames.length > 0 && height > 70 && (
+                          <span className="text-[11px] text-ios-gray-600 leading-tight truncate">
+                            {j.memberNames.join(', ')}
+                          </span>
+                        )}
+                        {j.draft && <span className="mt-1"><DraftBadge /></span>}
+                      </button>
                     </div>
                   );
                 })}
@@ -496,20 +497,15 @@ function WeekView({
   colorMap,
   shiftTimes,
   onSelectDay,
-  dragJob,
-  dragOverDate,
-  onJobDoubleClick,
+  dropDate,
+  onOpen,
   dragHandle,
-}: {
+}: CalendarActions & {
   date: Date;
   jobs: CalendarJob[];
   colorMap: Map<string, number>;
   shiftTimes: ShiftTimeSettings;
   onSelectDay: (d: Date) => void;
-  dragJob: CalendarJob | null;
-  dragOverDate: string | null;
-  onJobDoubleClick: (job: CalendarJob) => void;
-  dragHandle: (payload: DragPayload) => Record<string, unknown>;
 }) {
   const weekStart = startOfWeek(date, { weekStartsOn: 0 });
   const days = weekdaysOnly(
@@ -530,6 +526,7 @@ function WeekView({
           return (
             <button
               key={day.toISOString()}
+              data-cal-date={format(day, 'yyyy-MM-dd')}
               onClick={() => onSelectDay(day)}
               className={`flex flex-col items-center py-2 gap-0.5 active:bg-ios-gray-50 ${
                 isWeekend(day) ? 'bg-ios-gray-50' : ''
@@ -567,7 +564,7 @@ function WeekView({
         {days.map((day) => {
           const dateStr = format(day, 'yyyy-MM-dd');
           const dayJobs = jobsForDate(jobs, day);
-          const isDropTarget = dragOverDate === dateStr && dragJob?.date !== dateStr;
+          const isDropTarget = dropDate === dateStr;
           return (
             <div
               key={day.toISOString()}
@@ -576,20 +573,18 @@ function WeekView({
                 isDropTarget ? 'bg-teal-50 ring-2 ring-inset ring-teal-400' : isWeekend(day) ? 'bg-ios-gray-50' : ''
               }`}
             >
-              {dayJobs.slice(0, 4).map((j, i) => {
+              {dayJobs.map((j, i) => {
                 const c = j.isArchived
                   ? { bg: 'bg-ios-gray-100', border: 'border-gray-200', text: 'text-ios-gray-400' }
                   : PROJECT_COLORS[(colorMap.get(j.projectId) ?? 0) % PROJECT_COLORS.length];
-                const isDragging = dragJob?.projectId === j.projectId && dragJob?.phaseId === j.phaseId && dragJob?.date === j.date && dragJob?.shift === j.shift;
                 return (
-                  <div
+                  <button
                     key={i}
-                    {...(j.isArchived ? {} : dragHandle({
-                      date: j.date, phaseId: j.phaseId, projectId: j.projectId,
-                      label: `${j.projectName} · ${j.phaseName}`,
-                    }))}
-                    onDoubleClick={() => onJobDoubleClick(j)}
-                    className={`rounded px-1 py-0.5 lg:px-1.5 lg:py-1 border cursor-grab active:cursor-grabbing select-none transition-opacity ${c.bg} ${c.border} ${isDragging ? 'opacity-40' : ''}`}
+                    {...jobHandle(j, dragHandle)}
+                    onClick={() => onOpen(j)}
+                    aria-label={jobTitle(j)}
+                    title={jobTitle(j)}
+                    className={`w-full text-left rounded px-1 py-0.5 lg:px-1.5 lg:py-1 border select-none ${c.bg} ${c.border}`}
                   >
                     {/*
                       A phone column is ~50px wide, so it gets the phase and a
@@ -597,16 +592,17 @@ function WeekView({
                       room for the job itself: whose it is, who is running it,
                       when the shift runs and how long.
                     */}
-                    <p className={`hidden lg:block text-[11px] font-bold leading-tight truncate ${c.text}`}>
-                      {j.projectName}
-                    </p>
-                    <p className={`text-[9px] lg:text-[10px] font-semibold leading-tight truncate ${c.text}`}>
+                    <span className={`flex gap-1 items-center text-[10px] lg:text-xs font-bold leading-tight ${c.text}`}>
+                      {j.editable && <DragGrip />}
+                      <span className="truncate">{j.projectName}</span>
+                    </span>
+                    <p className={`text-[9px] lg:text-[11px] font-semibold leading-tight truncate ${c.text}`}>
                       {j.phaseName.replace('First Visit: ', '').replace('Second Visit: ', '').split(':')[0]}
                     </p>
-                    <p className="hidden lg:block text-[10px] text-ios-gray-600 leading-tight truncate">
+                    <p className="hidden lg:block text-[11px] text-ios-gray-600 leading-tight truncate">
                       {j.shift} · {shiftTimeRange(j.shift, j.hours, shiftTimes, j.startTime)}
                     </p>
-                    <p className="hidden lg:block text-[10px] text-ios-gray-600 leading-tight truncate">
+                    <p className="hidden lg:block text-[11px] text-ios-gray-600 leading-tight truncate">
                       PM: {j.projectManagerName ?? 'Unassigned'}
                     </p>
                     {j.memberNames.length > 0 && (
@@ -620,12 +616,10 @@ function WeekView({
                         {j.note}
                       </p>
                     )}
-                  </div>
+                    {j.draft && <DraftBadge />}
+                  </button>
                 );
               })}
-              {dayJobs.length > 4 && (
-                <p className="text-[9px] text-ios-gray-400 px-1">+{dayJobs.length - 4}</p>
-              )}
             </div>
           );
         })}
@@ -656,6 +650,7 @@ function MonthView({
   onEditJob,
   dragHandle,
   dropDate,
+  dragging,
 }: {
   date: Date;
   jobs: CalendarJob[];
@@ -663,7 +658,8 @@ function MonthView({
   shiftTimes: ShiftTimeSettings;
   onSelectDay: (d: Date) => void;
   onEditJob?: (job: CalendarJob) => void;
-  dragHandle: (payload: DragPayload) => Record<string, unknown>;
+  dragHandle: Handle;
+  dragging: boolean;
   /** The day a drag is currently over, so the cell can say it will take it. */
   dropDate: string | null;
 }) {
@@ -683,7 +679,10 @@ function MonthView({
   const [hovered, setHovered] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [anchor, setAnchor] = useState<{ x: number; y: number; below: boolean } | null>(null);
-  const openKey = pinned ?? hovered;
+  const openKey = dragging ? null : pinned ?? hovered;
+  useEffect(() => {
+    if (dragging) { setHovered(null); setPinned(null); }
+  }, [dragging]);
 
   useEffect(() => {
     if (!pinned) return;
@@ -778,55 +777,35 @@ function MonthView({
 
               {/* Desktop and iPad landscape: the shifts themselves. */}
               <div className="hidden lg:flex flex-col gap-0.5 mt-0.5 min-w-0">
-                {dayJobs.slice(0, 3).map((job, i, shown) => {
+                {dayJobs.map((job) => {
                   const key = jobKey(job);
-                  /*
-                   * A job running twice in a day — the AM and PM halves of a
-                   * move — reads better as one thing layered than as two
-                   * unrelated rows. The second chip laps the first and sits
-                   * over it, which is the shape people already draw when they
-                   * write two shifts into one box.
-                   */
-                  const laps = i > 0 && shown[i - 1].projectId === job.projectId;
                   const colors = job.isArchived
                     ? { bg: 'bg-ios-gray-100', text: 'text-ios-gray-500', border: 'border-ios-gray-200' }
                     : PROJECT_COLORS[(colorMap.get(job.projectId) ?? 0) % PROJECT_COLORS.length];
                   return (
                     <button
                       key={key}
-                      {...(job.isArchived ? {} : dragHandle({
-                        date: job.date, phaseId: job.phaseId, projectId: job.projectId,
-                        label: `${job.projectName} · ${job.phaseName}`,
-                      }))}
-                      onMouseEnter={(e) => show(key, e.currentTarget, false)}
+                      {...jobHandle(job, dragHandle)}
+                      onMouseEnter={(e) => { if (!dragging) show(key, e.currentTarget, false); }}
+                      onMouseLeave={() => setHovered(null)}
                       onClick={(e) => show(key, e.currentTarget, true)}
                       aria-expanded={openKey === key}
-                      style={laps ? { marginTop: -10, marginLeft: 6, zIndex: i + 1 } : undefined}
-                      className={`relative w-full text-left px-1.5 py-1 rounded-md border ${colors.bg} ${colors.border} ${
-                        laps ? 'shadow-sm' : ''
-                      } ${pinned === key ? 'ring-2 ring-teal-500 z-10' : ''}`}
+                      aria-label={jobTitle(job)}
+                      className={`w-full flex gap-1 items-center select-none text-left px-1 py-1 rounded-md border ${colors.bg} ${colors.border} ${colors.text} ${pinned === key ? 'ring-2 ring-teal-500' : ''}`}
                     >
-                      {!laps && (
-                        <span className={`block text-[11px] font-semibold leading-tight truncate ${colors.text}`}>
+                      {job.editable && <DragGrip />}
+                      <span className="block min-w-0 flex-1">
+                        <span className="block text-xs font-semibold leading-tight truncate">
                           {job.projectName}
                         </span>
-                      )}
-                      <span className="block text-[10px] leading-tight truncate text-ios-gray-600">
-                        {laps
-                          ? `${job.phaseName.split(':').pop()!.trim()} · ${job.shift}`
-                          : `${job.projectManagerName ?? 'No PM'} · ${job.shift}`}
+                        <span className="block text-[11px] leading-tight truncate text-ios-gray-600">
+                          {job.shift} · {job.phaseName.split(':').pop()!.trim()}
+                        </span>
                       </span>
+                      {job.draft && <DraftBadge />}
                     </button>
                   );
                 })}
-                {dayJobs.length > 3 && (
-                  <button
-                    onClick={() => onSelectDay(day)}
-                    className="text-[10px] font-semibold text-ios-gray-500 text-left px-1.5 hover:text-teal-700"
-                  >
-                    +{dayJobs.length - 3} more
-                  </button>
-                )}
               </div>
             </div>
           );
@@ -840,7 +819,7 @@ function MonthView({
           shiftTimes={shiftTimes}
           pinned={pinned !== null}
           onClose={() => { setPinned(null); setHovered(null); }}
-          onEdit={onEditJob && !openJob.isArchived
+          onEdit={onEditJob && openJob.editable
             ? () => { setPinned(null); setHovered(null); onEditJob(openJob); }
             : undefined}
         />
@@ -884,7 +863,7 @@ function MonthJobDetail({
           bottom: anchor.below ? undefined : `calc(100vh - ${anchor.y}px)`,
         }}
       >
-        <p className="text-sm font-bold text-teal-900 leading-tight">{job.projectName}</p>
+        <p className="text-sm font-bold text-teal-900 leading-tight">{job.projectName} {job.draft && <DraftBadge />}</p>
         <p className="text-xs text-ios-gray-600 mb-2">{job.phaseName}</p>
 
         <dl className="space-y-1.5 text-xs">
@@ -1082,11 +1061,25 @@ export function CalendarPage() {
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [shiftFilter, setShiftFilter] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
-  const [dragJob, setDragJob] = useState<CalendarJob | null>(null);
-  const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+  const [publishedOnly, setPublishedOnly] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; projectId?: string; error?: boolean } | null>(null);
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = window.setTimeout(() => setNotice(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  const draftProjects = useMemo(() => canEdit ? state.projects.filter(p =>
+    (p.inputs.status ?? 'active') === 'active' && state.scheduleDrafts[p.id]) : [], [state.projects, state.scheduleDrafts, canEdit]);
+  const editingEnabled = canEdit && !(publishedOnly && draftProjects.length);
+  const calendarProjects = useMemo(() => (editingEnabled ? workingScheduleState(state) : state)
+    .projects.filter(p => p.inputs.status !== 'draft'), [editingEnabled, state]);
   const colorMap = useMemo(() => buildColorMap(state.projects), [state.projects]);
   const teamMemberMap = useMemo(() => new Map(state.teamMembers.map((m) => [m.id, m])), [state.teamMembers]);
-  const allJobs   = useMemo(() => buildJobs(state.projects, teamMemberMap), [state.projects, teamMemberMap]);
+  const allJobs = useMemo(() => {
+    const editable = new Set(editingEnabled ? calendarProjects.filter(calendarEditable).map(p => p.id) : []);
+    const drafts = new Set(editingEnabled ? draftProjects.map(p => p.id) : []);
+    return buildJobs(calendarProjects, teamMemberMap, editable, drafts);
+  }, [calendarProjects, teamMemberMap, editingEnabled, draftProjects]);
   const filteredJobs = useMemo(
     () => applyFilters(allJobs, memberFilter, projectFilter, shiftFilter),
     [allJobs, memberFilter, projectFilter, shiftFilter]
@@ -1094,7 +1087,7 @@ export function CalendarPage() {
 
   const projectOptions = useMemo(
     () =>
-      state.projects
+      calendarProjects
         .filter((p) => p.schedule)
         .map((p) => ({
           id: p.id,
@@ -1102,7 +1095,7 @@ export function CalendarPage() {
           colorIdx: colorMap.get(p.id) ?? 0,
           isArchived: p.inputs.status === 'archived',
         })),
-    [state.projects, colorMap]
+    [calendarProjects, colorMap]
   );
 
   const memberOptions = useMemo(() => {
@@ -1132,65 +1125,38 @@ export function CalendarPage() {
     setView('day');
   }
 
-  function handleJobDoubleClick(job: CalendarJob) {
-    dispatch({ type: 'SET_ACTIVE_PROJECT', id: job.projectId });
-    dispatch({ type: 'SET_ACTIVE_TAB', tab: 'plan' });
+  function openProject(id: string, tab: 'schedule' | 'plan' = 'schedule') {
+    dispatch({ type: 'SET_ACTIVE_PROJECT', id });
+    dispatch({ type: 'SET_ACTIVE_TAB', tab });
   }
 
-  /*
-   * Dragging on pointer events rather than HTML5 drag-and-drop.
-   *
-   * The same reason the project calendar uses them: HTML5 dragging never fires
-   * on iPad Safari, and half the people who move a shift are doing it on one.
-   * The hook is shared with that calendar, so a drop lands on any element
-   * carrying data-cal-date.
-   */
-  const { drag, dragHandle } = useShiftDrag(canEdit && isWide, (payload, toDate) => {
-    if (!payload.projectId) return;
-    moveJob(payload.projectId, payload.phaseId!, payload.date, toDate);
-  });
+  function onOpen(job: CalendarJob) {
+    if (job.editable) setEditing(job);
+    else openProject(job.projectId, 'plan');
+  }
 
-  // The calendar commits directly. Check the destination and current bookings
-  // before writing so an invalid move never needs a second write to undo it.
-  function saveCalendarEdit(job: CalendarJob, values: ShiftEditValues): string | null {
-    const project = state.projects.find(p => p.id === job.projectId);
-    if (!canEdit || !project || project.inputs.status === 'archived') return 'This project cannot be edited here.';
-    if (state.scheduleDrafts[project.id]) return 'Save or discard this project’s schedule draft before editing the calendar.';
-    const issue = shiftEditIssue(project, job, values);
-    if (issue) return issue;
-    const next = applyShiftEdit(project, job, values, state.teamMembers, bookingContext(state, project.id));
-    if (next === project) return null;
+  function saveCalendarEdit(target: CalendarJob | DragPayload, change: ShiftEditValues | string) {
+    if (!editingEnabled) return 'Switch to the draft view to edit shifts.';
     try {
-      const ready = checkedEdit(state, project, next);
-      if (ready.schedule && staffingSummary(ready.schedule).overMax &&
-          !window.confirm('This change exceeds a weekly hour limit. Save it with the warning?')) return 'No changes saved.';
-      dispatch({ type: 'SAVE_PLANS', changes: [ready] });
-      return null;
+      const project = calendarEdit(state, target, change);
+      if (!project) return;
+      if (project.schedule && staffingSummary(project.schedule).overMax &&
+          !window.confirm('This change exceeds a weekly hour limit. Keep it in the draft?')) return 'No changes saved.';
+      dispatch({ type: 'SET_SCHEDULE_DRAFT', project });
+      const date = typeof change === 'string' ? change : change.date;
+      const label = format(new Date(`${date}T12:00:00`), 'EEE, MMM d');
+      setNotice({ message: `Draft updated · ${project.inputs.clientName || project.inputs.projectName} · ${label}`, projectId: project.id });
     } catch (error) {
       return error instanceof Error ? error.message : 'Unable to update this shift.';
     }
   }
 
-  function moveJob(projectId: string, phaseId: string, fromDate: string, toDate: string) {
-    if (fromDate === toDate) return;
-    const job = allJobs.find(j => j.projectId === projectId && j.phaseId === phaseId && j.date === fromDate);
-    if (!job) return;
-    const problem = saveCalendarEdit(job, { date: toDate, shift: job.shift, startTime: job.startTime ?? null, entryIds: job.entryIds });
-    if (problem) window.alert(problem);
-  }
-
-  function applyEditorValues(values: ShiftEditValues) {
-    if (!editing) return;
-    const problem = saveCalendarEdit(editing, values);
-    if (problem) return problem;
-    setEditing(null);
-  }
-
-  function handleDayDrop(dateStr: string) {
-    if (dragJob && !dragJob.isArchived) moveJob(dragJob.projectId, dragJob.phaseId, dragJob.date, dateStr);
-    setDragJob(null);
-    setDragOverDate(null);
-  }
+  const { drag, dragHandle } = useShiftDrag(editingEnabled && isWide, (payload, toDate) => {
+    const problem = saveCalendarEdit(payload, toDate);
+    if (problem) setNotice({ message: problem, error: true });
+  });
+  const dropDate = drag && drag.over !== drag.payload.date ? drag.over : null;
+  const Week = hourly ? WeekHourView : WeekView;
 
   /**
    * Whether today is somewhere on screen.
@@ -1277,6 +1243,7 @@ export function CalendarPage() {
             </button>
           )}
           <button
+            aria-label="Filter calendar"
             onClick={() => setShowFilters(true)}
             className="relative w-10 h-10 flex items-center justify-center rounded-xl text-ios-gray-600 active:bg-ios-gray-100 lg:hover:bg-ios-gray-100"
           >
@@ -1331,9 +1298,41 @@ export function CalendarPage() {
           )}
         </div>
 
+        {canEdit && (
+          <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+            {draftProjects.length > 0 && (
+              <>
+                <div className="inline-flex gap-0.5 rounded-lg bg-ios-gray-100 p-0.5 font-semibold">
+                  {[false, true].map(published => (
+                    <button key={String(published)}
+                      aria-pressed={publishedOnly === published}
+                      className={`px-2.5 py-2 rounded-md ${publishedOnly === published ? 'text-teal-900 bg-white shadow-sm' : 'text-ios-gray-600'}`}
+                      onClick={() => { setPublishedOnly(published); setNotice(null); }}>
+                      {published ? 'Published' : `My drafts (${draftProjects.length})`}
+                    </button>
+                  ))}
+                </div>
+                {draftProjects.length === 1
+                  ? <button onClick={() => openProject(draftProjects[0].id)}
+                      className="font-semibold text-teal-800 underline underline-offset-2 py-2">Review draft</button>
+                  : <select aria-label="Review a project draft" value=""
+                      className="max-w-[160px] py-2 rounded-lg bg-teal-50 font-semibold text-teal-800"
+                      onChange={e => { if (e.target.value) openProject(e.target.value); }}>
+                      <option value="">Review draft…</option>
+                      {draftProjects.map(p => <option key={p.id} value={p.id}>{p.inputs.clientName || p.inputs.projectName}</option>)}
+                    </select>}
+              </>
+            )}
+            {isWide && <p className="text-ios-gray-600">
+              {editingEnabled
+                ? `${view === 'day' ? 'Select a shift to edit it' : 'Drag a shift to another day. Its start time stays the same'}. Changes stay private until published.`
+                : 'Viewing the team’s published schedule. Switch to My drafts to edit.'}
+            </p>}
+          </div>
+        )}
         {/* Project color legend */}
         {projectOptions.length > 0 && (
-          <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2">
+          <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 max-h-12 overflow-y-auto">
             {projectOptions.map((p) => {
               const dotClass = p.isArchived ? 'bg-ios-gray-400' : PROJECT_COLORS[p.colorIdx % PROJECT_COLORS.length].dot;
               return (
@@ -1354,37 +1353,20 @@ export function CalendarPage() {
             date={currentDate}
             jobs={filteredJobs}
             colorMap={colorMap}
-            dragJob={dragJob}
-            dragOverDate={dragOverDate}
-            onJobDoubleClick={handleJobDoubleClick}
-            onJobDragStart={(j) => setDragJob(j)}
-            onDayDragOver={(d) => setDragOverDate(d || null)}
-            onDayDrop={handleDayDrop}
+            onOpen={onOpen}
           />
         )}
         {view === 'week' && (
-          hourly ? (
-            <WeekHourView
-              date={currentDate}
-              jobs={filteredJobs}
-              colorMap={colorMap}
-              shiftTimes={state.shiftTimes}
-              onSelectDay={handleSelectDay}
-              onJobDoubleClick={handleJobDoubleClick}
-            />
-          ) : (
-          <WeekView
+          <Week
             date={currentDate}
             jobs={filteredJobs}
             colorMap={colorMap}
             shiftTimes={state.shiftTimes}
             onSelectDay={handleSelectDay}
-            dragJob={dragJob}
-            dragOverDate={dragOverDate}
-            onJobDoubleClick={handleJobDoubleClick}
+            onOpen={onOpen}
             dragHandle={dragHandle}
+            dropDate={dropDate}
           />
-          )
         )}
         {view === 'month' && (
           <MonthView
@@ -1393,22 +1375,32 @@ export function CalendarPage() {
             colorMap={colorMap}
             shiftTimes={state.shiftTimes}
             onSelectDay={handleSelectDay}
-            onEditJob={canEdit ? setEditing : undefined}
+            onEditJob={editingEnabled ? setEditing : undefined}
+            dragging={!!drag}
             dragHandle={dragHandle}
-            dropDate={drag?.over ?? null}
+            dropDate={dropDate}
           />
         )}
       </div>
 
       <DragGhost drag={drag} />
 
-      {editing && (
+      {canEdit && notice && !drag && (
+        <div role={notice.error ? 'alert' : 'status'}
+          className={`fixed z-40 left-1/2 -translate-x-1/2 bottom-24 lg:bottom-6 w-max max-w-[90vw] flex items-center gap-3 rounded-xl px-4 py-2 text-xs font-semibold shadow-lg text-white ${notice.error ? 'bg-red-800' : 'bg-teal-900'}`}>
+          <span className="whitespace-pre-line max-h-32 overflow-auto">{notice.message}</span>
+          {draftProjects.length > 1 && notice.projectId && <button className="underline py-2 shrink-0" onClick={() => openProject(notice.projectId!)}>Review draft</button>}
+          <button aria-label="Dismiss" className="p-1 text-lg" onClick={() => setNotice(null)}>×</button>
+        </div>
+      )}
+
+      {editingEnabled && editing && (
         <ShiftEditSheet
-          title={`Edit ${editing.phaseName}`}
+          title={`Edit ${editing.phaseName} · Draft`}
           subtitle={`${editing.projectName} · ${format(new Date(`${editing.date}T12:00:00`), 'EEE, MMM d')}`}
           initial={{ entryIds: editing.entryIds, shift: editing.shift, date: editing.date, startTime: editing.startTime ?? null }}
           shiftTimes={state.shiftTimes}
-          onApply={applyEditorValues}
+          onApply={values => saveCalendarEdit(editing, values)}
           onClose={() => setEditing(null)}
         />
       )}

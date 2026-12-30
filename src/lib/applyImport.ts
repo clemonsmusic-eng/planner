@@ -1,6 +1,6 @@
 import { formatDateLabel } from './dateUtils';
 import { budgetOf } from './budgets';
-import { checkedEdit } from './scheduleTransactions';
+import { checkedEdit, workingScheduleState } from './scheduleTransactions';
 import { withRecomputedTotals } from './scheduleEdits';
 import type { ImportedShift } from './scheduleImport';
 import type {
@@ -268,7 +268,7 @@ export function applyImport(
 export function importTargetIssue(project: Project | undefined, drafts: AppState['scheduleDrafts']) {
   if (!project || project.inputs.status === 'archived') return 'Select an active or draft project.';
   if (project.inputs.scheduleLocked) return 'Unlock the schedule before importing.';
-  if (drafts[project.id]) return 'Save or discard the current schedule draft before importing.';
+  if (drafts[project.id]) return 'Publish or discard the current schedule draft before importing.';
   return null;
 }
 
@@ -281,5 +281,5 @@ export function prepareScheduleImport(state: AppState, project: Project, shifts:
   }
   const result = applyImport(project, shifts, state.phaseTemplates, state.teamMembers);
   if (result.skipped.length === shifts.length) return { project, skipped: result.skipped };
-  return { project: checkedEdit(state, project, result.project), skipped: result.skipped };
+  return { project: checkedEdit(workingScheduleState(state), project, result.project), skipped: result.skipped };
 }

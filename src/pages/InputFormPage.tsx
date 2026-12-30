@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { mergeInputDraft } from '../lib/scheduleTransactions';
+import { mergeInputDraft, planningInputsChanged } from '../lib/scheduleTransactions';
 import { validateScheduleInputs } from '../lib/scheduleValidation';
 import { useApp } from '../store/AppContext';
 import { supabase } from '../lib/supabase';
@@ -205,7 +205,9 @@ export function InputFormPage() {
   const isInbound = inputs.moveType === 'Inbound';
   const isArchived = inputs.status === 'archived';
   const moveTypes = state.lists.find((list) => list.id === 'move-types')?.items ?? [];
-  const isFormComplete = Boolean(inputs.clientName?.trim() && (isArchived ||
+  const hasScheduleDraft = !!state.scheduleDrafts[activeProject.id];
+  const detailsOnly = isArchived || hasScheduleDraft;
+  const isFormComplete = Boolean(inputs.clientName?.trim() && (detailsOnly ||
     (inputs.targetMoveDate && (isInbound || (inputs.earliestStartDate && budgetTotal > 0)))));
 
   /*
@@ -287,7 +289,7 @@ export function InputFormPage() {
   })();
 
   const otherActiveUnlocked = state.projects.filter(
-    (p) => p.id !== activeProject?.id && (p.inputs.status ?? 'active') === 'active' && !p.inputs.isLocked && !p.inputs.scheduleLocked
+    (p) => p.id !== activeProject?.id && !state.scheduleDrafts[p.id] && (p.inputs.status ?? 'active') === 'active' && !p.inputs.isLocked && !p.inputs.scheduleLocked
   );
 
   function latestInputs(draft: ProjectInputs) {
@@ -316,6 +318,10 @@ export function InputFormPage() {
   function saveDetails(draft: ProjectInputs) {
     const latest = latestInputs(draft);
     if (!activeProject || !latest) return false;
+    if (hasScheduleDraft && planningInputsChanged(activeProject.inputs, latest)) {
+      window.alert('Publish or discard the schedule draft before changing dates, move type, or budget. Other project details can still be saved.');
+      return false;
+    }
     dispatch({
       type: 'REPLACE_PROJECT',
       project: { ...activeProject, inputs: latest, updatedAt: new Date().toISOString() },
@@ -327,7 +333,7 @@ export function InputFormPage() {
 
   function handleSaveAndGenerate() {
     if (!inputs || !activeProject || isLocked || !isFormComplete) return;
-    if (isArchived) {
+    if (detailsOnly) {
       setSaved(saveDetails(inputs));
       return;
     }
@@ -345,6 +351,10 @@ export function InputFormPage() {
 
   function handleStatusChange(newStatus: 'draft' | 'active' | 'archived') {
     if (!activeProject || !inputs) return;
+    if (hasScheduleDraft && newStatus !== 'active') {
+      window.alert('Publish or discard the schedule draft before changing this project’s status.');
+      return;
+    }
     if (saveDetails({ ...inputs, status: newStatus })) setSaved(false);
   }
 
@@ -480,10 +490,17 @@ export function InputFormPage() {
                 : 'bg-ios-gray-100 text-ios-gray-500'
             }`}
           >
-            {saved ? 'Saved ✓' : isArchived ? 'Save details' : 'Save & Plan'}
+            {saved ? 'Saved ✓' : detailsOnly ? 'Save details' : 'Save & draft'}
           </button>
         </div>
       </div>
+
+      {hasScheduleDraft && (
+        <button type="button" onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'schedule' })}
+          className="w-full px-4 py-3 text-left text-sm bg-amber-50 text-amber-900">
+          Private schedule draft · <span className="font-semibold underline">Review in Schedule</span>
+        </button>
+      )}
 
       {/* Form */}
       {/*
@@ -956,11 +973,11 @@ export function InputFormPage() {
                 : 'bg-ios-gray-200 text-ios-gray-500'
             }`}
           >
-            {isArchived ? (saved ? 'Saved ✓' : 'Save details') : (saved ? 'Schedule Generated ✓' : 'Save & Generate Schedule')}
+            {detailsOnly ? (saved ? 'Saved ✓' : 'Save details') : (saved ? 'Draft saved ✓' : 'Save & draft schedule')}
           </button>
           {!isFormComplete && (
             <p className="text-center text-xs text-ios-gray-600 mt-2">
-              {isArchived ? 'Enter the client name to save details.' : isInbound
+              {detailsOnly ? 'Enter the client name to save details.' : isInbound
                 ? 'Fill in Client Name and Target Move Date to generate'
                 : 'Fill in Client Name, Dates, and Budgeted Hours to generate'}
             </p>
@@ -971,7 +988,7 @@ export function InputFormPage() {
 
       {/* Outside the fieldset: unlocking is the one control a lock must not disable. */}
       {!saved && !isLocked && isFormComplete && (
-        <FloatingSaveButton onSave={handleSaveAndGenerate} label={isArchived ? 'Save details' : 'Save & Generate'} />
+        <FloatingSaveButton onSave={handleSaveAndGenerate} label={detailsOnly ? 'Save details' : 'Save & draft schedule'} />
       )}
 
       {/*
@@ -982,16 +999,16 @@ export function InputFormPage() {
         <>
           <div className="fixed inset-0 z-[60] bg-black/50" onClick={() => setShowSavePrompt(false)} />
           <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-[61] bg-white rounded-2xl shadow-2xl p-6">
-            <h3 className="font-bold text-teal-900 text-lg mb-1">Generate Schedule</h3>
+            <h3 className="font-bold text-teal-900 text-lg mb-1">Draft schedules</h3>
             <p className="text-sm text-ios-gray-600 mb-5">
-              There are {otherActiveUnlocked.length} other active project{otherActiveUnlocked.length > 1 ? 's' : ''}. Would you like to regenerate their schedules to resolve any new conflicts?
+              There are {otherActiveUnlocked.length} other unlocked active project{otherActiveUnlocked.length > 1 ? 's' : ''}. Create private schedule drafts for them too? Published shifts will stay in place until you review and publish.
             </p>
             <div className="flex flex-col gap-3">
               <button
                 onClick={() => { saveAndGenerate(true); setShowSavePrompt(false); }}
                 className="w-full py-3 rounded-xl bg-teal-600 text-white font-semibold"
               >
-                Update unlocked projects
+                Draft for unlocked projects
               </button>
               <button
                 onClick={() => { saveAndGenerate(false); setShowSavePrompt(false); }}

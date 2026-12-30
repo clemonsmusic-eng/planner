@@ -26,7 +26,7 @@ function fixture() {
     },
   };
   const state = {
-    projects: [project], scheduleDrafts: {}, phaseTemplates: PHASE_TEMPLATES,
+    access: { level: 'admin' }, projects: [project], scheduleDrafts: {}, phaseTemplates: PHASE_TEMPLATES,
     teamMembers: [{
       id: 'staff', name: 'Ben', maxHoursPerWeek: 40, timeOff: [],
       phaseRoles: { 'phase-1': ['Specialist'] }, availability: { Mon: 'Full Day' },
@@ -47,7 +47,7 @@ test('import rejects locked, archived or pending schedules before any writes', (
   assert.throws(() => prepareScheduleImport(state, project, [row]), /active or draft/i);
   project.inputs.status = 'active';
   state.scheduleDrafts.p = { base: project, edited: project };
-  assert.throws(() => prepareScheduleImport(state, project, [row]), /save or discard/i);
+  assert.throws(() => prepareScheduleImport(state, project, [row]), /publish or discard/i);
   assert.equal(project.schedule, null);
 });
 

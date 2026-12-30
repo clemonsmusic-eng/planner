@@ -160,7 +160,12 @@ export function ChecklistPage() {
             <p className="text-xs text-teal-900 leading-snug">{CHECKLIST_STANDING_NOTE}</p>
           </div>
 
-          {view.isUndated && !(activeProject.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived') && (
+          {state.scheduleDrafts[activeProject.id] ? (
+            <button type="button" className="w-full p-3 bg-amber-50 text-amber-900 rounded-xl text-left text-sm"
+              onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'schedule' })}>
+              Due dates use published shifts. <span className="font-semibold underline">Review schedule draft</span>
+            </button>
+          ) : view.isUndated && activeProject.inputs.status !== 'archived' && (
             <button
               onClick={() => generateAndSaveSchedule(activeProject.id)}
               className="w-full flex items-center gap-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left active:bg-amber-100"
@@ -169,7 +174,7 @@ export function ChecklistPage() {
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-amber-900">Plan not generated</p>
                 <p className="text-xs text-amber-700">
-                  Due dates come from the move plan. Tap to generate it.
+                  Generate a schedule draft, then publish it to set due dates.
                 </p>
               </div>
             </button>

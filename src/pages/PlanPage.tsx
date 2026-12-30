@@ -117,7 +117,14 @@ export function PlanPage() {
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-          {!schedule && activeProject.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived' ? (
+          {state.scheduleDrafts[activeProject.id] && (
+            <button type="button" className="block w-full text-left bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900"
+              onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'schedule' })}>
+              {schedule ? 'This plan shows published shifts.' : 'No published shifts yet.'}
+              <span className="ml-1 font-semibold underline">Review schedule draft</span>
+            </button>
+          )}
+          {!schedule && state.scheduleDrafts[activeProject.id] ? null : !schedule && activeProject.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived' ? (
             <div className="rounded-xl bg-white p-5 text-sm text-ios-gray-600">
               This completed project has no saved plan.
               {can(state.access.level, 'editProjects') && (
@@ -127,6 +134,8 @@ export function PlanPage() {
                 </button>
               )}
             </div>
+          ) : !schedule && (!can(state.access.level, 'editSchedule') || activeProject.inputs.status === 'archived') ? (
+            <p className="text-sm text-ios-gray-600">No schedule has been published yet.</p>
           ) : !schedule ? (
             <NoScheduleState
               onGenerate={() => generateAndSaveSchedule(activeProject.id)}
@@ -234,7 +243,7 @@ function NoScheduleState({
           onClick={onGenerate}
           className="px-4 py-2.5 bg-teal-600 text-white rounded-xl font-semibold text-sm min-h-[44px]"
         >
-          Generate Plan
+          Generate draft
         </button>
       </div>
     </div>

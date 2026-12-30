@@ -650,7 +650,7 @@ export interface Project {
 // ─── App State ────────────────────────────────────────────────────────────────
 export type TabName =
   | 'home' | 'projects' | 'inputs' | 'plan' | 'schedule' | 'checklist'
-  | 'settings' | 'team' | 'calendar' | 'crm' | 'completed'
+  | 'settings' | 'team' | 'calendar' | 'staffing' | 'crm' | 'completed'
   | 'furniture' | 'floorplans' | 'photos'
   | 'supplies' | 'project-supplies';
 
@@ -676,9 +676,8 @@ export interface AppState {
   /** The contact book, shared across every project. */
   crmContacts: CrmContact[];
   /**
-   * Uncommitted Schedule tab edits. Held here rather than in the page so they
-   * survive switching tabs, and deliberately not persisted — a draft is work in
-   * progress, not a saved plan.
+   * Private edits for this account on this device. Only published schedules
+   * belong in projects and in the shared project sync queue.
    */
   scheduleDrafts: Record<string, { base: Project; edited: Project }>;
   /** Which level this device is signed in at, and the passcodes guarding them. */

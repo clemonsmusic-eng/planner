@@ -26,7 +26,7 @@ export function ProjectBackup() {
 
   return <details className="rounded-xl border p-3 text-sm space-y-3">
     <summary className="font-semibold text-teal-800 cursor-pointer">Project backup and recovery</summary>
-    <p>Includes saved projects and schedules on this device. Excludes files, contacts outside projects, team lists and settings. Keep this file private.</p>
+    <p>Includes saved projects and published schedules on this device. Excludes private drafts, files, contacts outside projects, team lists and settings. Keep this file private.</p>
     <button className="text-teal-800 font-semibold" disabled={!state.projects.length} onClick={download}>
       Download project backup ({state.projects.length})
     </button>

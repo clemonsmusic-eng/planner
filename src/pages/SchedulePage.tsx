@@ -8,14 +8,13 @@ import { LockButton } from '../components/LockButton';
 import { formatDateLabel, shiftTimeRange } from '../lib/dateUtils';
 import { startTimeLookup } from '../lib/shiftStartTimes';
 import { useAddShift } from '../components/AddShiftContext';
-import { FloatingSaveButton, FloatingSaveSpacer } from '../components/FloatingSaveButton';
 import { applyScheduleEdit, scheduleEditIssue, type ScheduleEdit } from '../lib/scheduleEdits';
-import { approvedForRole, crewOptions, reviewStaffing, staffingSummary } from '../lib/staffing';
+import { approvedForRole, crewOptions, reviewStaffing, type ExternalBookings } from '../lib/staffing';
 import { StaffingStatus } from '../components/StaffingStatus';
-import { bookingContext, checkedEdit, mergeScheduleDraft } from '../lib/scheduleTransactions';
+import { bookingContext, checkedEdit, workingScheduleState } from '../lib/scheduleTransactions';
 import { applyShiftEdit, shiftEditIssue } from '../lib/applyShiftEdit';
 import { totalBudgetedHours } from '../lib/budgets';
-import { DragGhost, ScheduleCalendar, useShiftDrag, type DragPayload, type ExternalCalShift } from '../components/ScheduleCalendar';
+import { DragGhost, DragGrip, ScheduleCalendar, useShiftDrag, type DragPayload, type ExternalCalShift } from '../components/ScheduleCalendar';
 import { useIsWideLayout } from '../lib/useMediaQuery';
 import { can } from '../lib/access';
 import { ExportScheduleButton } from '../components/ExportPlanButton';
@@ -90,46 +89,35 @@ interface ShiftEditorTarget {
 }
 
 export function SchedulePage() {
-  const { state, dispatch, activeProject: storedProject, generateAndSaveSchedule } = useApp();
-
-  /*
-   * The Schedule tab works on a draft and commits on Save.
-   *
-   * Everything here used to write straight through, so a mis-tap was already
-   * saved by the time it was noticed. The draft lives on app state rather than
-   * in this component so switching tabs mid-edit doesn't silently discard it,
-   * and it is deliberately not persisted — work in progress is not a plan.
-   */
-  const draft = storedProject && can(state.access.level, 'editSchedule') ? state.scheduleDrafts[storedProject.id] : null;
-  const original = draft?.edited ?? storedProject;
-  const bookings = useMemo(() => bookingContext(state, storedProject?.id ?? ''), [state, storedProject?.id]);
-  const activeProject = useMemo(() => original?.schedule && original.inputs.status !== 'archived'
-    ? reviewStaffing(original, state.teamMembers, bookings) : original, [original, state.teamMembers, bookings]);
-  const isDirty = !!draft;
-  /*
-   * A Team Member sees the schedule but does not change it, which is exactly
-   * what the schedule lock already means — so read-only access rides on the
-   * same flag rather than growing a second disabled path beside it.
-   */
-  const historyOnly = activeProject?.inputs.fromCompletedHistory && activeProject.inputs.status === 'archived' && !activeProject.schedule;
-  const readOnly = historyOnly || !can(state.access.level, 'editSchedule');
+  const {
+    state, dispatch, activeProject: storedProject, generateAndSaveSchedule, publishSchedule, scheduleDraftsStored,
+  } = useApp();
+  const [previewPublished, setPreviewPublished] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const canEdit = can(state.access.level, 'editSchedule');
+  const draft = storedProject && canEdit ? state.scheduleDrafts[storedProject.id] : null;
+  const viewingDraft = !!draft && !previewPublished;
+  const archived = storedProject?.inputs.status === 'archived';
+  const draftProject = storedProject?.inputs.status === 'draft';
+  const readOnly = !canEdit || archived || (!!draft && previewPublished);
   const scheduleLocked = readOnly || !!storedProject?.inputs.scheduleLocked;
 
-  function saveDraft() {
-    if (!storedProject || !draft || scheduleLocked) return;
-    try {
-      const merged = mergeScheduleDraft(draft.base, draft.edited, storedProject);
-      const ready = checkedEdit(state, storedProject, merged);
-      if (ready.schedule && staffingSummary(ready.schedule).overMax &&
-        !window.confirm('This schedule exceeds a weekly hour limit. Save it with the warning?')) return;
-      dispatch({ type: 'SAVE_PLANS', changes: [ready] });
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Unable to save this draft.');
-    }
-  }
+  // Published views always use the live crew bookings. When editing we also
+  // account for proposed assignments in private drafts on other projects.
+  const working = useMemo(() => canEdit ? workingScheduleState(state) : state, [state, canEdit]);
+  const bookings = useMemo(() => bookingContext(working, storedProject?.id ?? ''), [working, storedProject?.id]);
+  const original = viewingDraft && !archived
+    ? working.projects.find(p => p.id === storedProject?.id)
+    : viewingDraft ? draft.edited : storedProject;
+  const activeProject = useMemo(() => original?.schedule && !archived
+    ? reviewStaffing(original, state.teamMembers, viewingDraft ? bookings : bookingContext(state, original.id))
+    : original, [original, state, bookings, viewingDraft, archived]);
+  const historyOnly = archived && !activeProject?.schedule;
 
   function stage(next: Project) {
-    if (activeProject && next !== activeProject) dispatch({ type: 'SET_SCHEDULE_DRAFT', project: next });
+    if (activeProject && !scheduleLocked && next !== activeProject) {
+      dispatch({ type: 'SET_SCHEDULE_DRAFT', project: next });
+    }
   }
 
   /** Route an edit into the draft, starting one from the stored project. */
@@ -169,13 +157,18 @@ export function SchedulePage() {
     });
   }
 
-  /** Route the edit window's answers into the draft. */
-  function applyShiftEditor(target: ShiftEditorTarget, values: ShiftEditValues) {
-    if (!activeProject || scheduleLocked) return;
+  /** The edit sheet and a drag share the same stale-shift, date and crew checks. */
+  function applyShiftEditor(target: Pick<ShiftEditorTarget, 'date' | 'phaseId'>, values: ShiftEditValues) {
+    if (!activeProject || scheduleLocked) return 'This schedule is read-only.';
     const issue = shiftEditIssue(activeProject, target, values);
     if (issue) return issue;
     const next = applyShiftEdit(activeProject, target, values, state.teamMembers, bookings);
-    stage(next);
+    if (next === activeProject) return;
+    try {
+      stage(checkedEdit(working, activeProject, next));
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Unable to move this shift.';
+    }
   }
 
   /**
@@ -215,9 +208,17 @@ export function SchedulePage() {
    * the crew, hours, roles and note all come across untouched.
    */
   const isWide = useIsWideLayout();
-  const { drag, dragHandle } = useShiftDrag(isWide && !scheduleLocked, (payload, toDate) =>
-    edit({ kind: 'moveShift', fromDate: payload.date, toDate, phaseId: payload.phaseId })
-  );
+  const { drag, dragHandle } = useShiftDrag(isWide && !scheduleLocked, (payload, toDate) => {
+    if (scheduleLocked) return;
+    const first = activeProject?.schedule?.days.find(day => day.date === payload.date)?.entries
+      .find(e => payload.phaseId === undefined || e.phaseId === payload.phaseId);
+    if (!first) return window.alert('This shift has changed. Check the schedule and try again.');
+    const issue = applyShiftEditor(payload, {
+      date: toDate, entryIds: payload.entryIds, shift: first.shift, startTime: null, changeShift: false, changeTime: false,
+    });
+    if (issue) return window.alert(issue);
+    revealDay(toDate);
+  });
   const [focusDate, setFocusDate] = useState<string | null>(null);
 
   /*
@@ -241,8 +242,10 @@ export function SchedulePage() {
    * Clamped so neither side can be dragged away to nothing.
    */
   const [railWidth, setRailWidth] = useState(() => {
-    const stored = Number(localStorage.getItem(RAIL_WIDTH_KEY));
-    return Number.isFinite(stored) && stored >= RAIL_MIN && stored <= RAIL_MAX ? stored : 360;
+    try {
+      const stored = Number(localStorage.getItem(RAIL_WIDTH_KEY));
+      return Number.isFinite(stored) && stored >= RAIL_MIN && stored <= RAIL_MAX ? stored : 360;
+    } catch { return 360; }
   });
 
   function startRailDrag(e: React.PointerEvent) {
@@ -290,6 +293,22 @@ export function SchedulePage() {
   }
 
   const schedule = activeProject?.schedule;
+  // The bottom tab also opens Add Shift. Any new shift belongs to the draft.
+  useEffect(() => {
+    if (!addShift.sheetOpen) return;
+    if (!canEdit || archived || storedProject?.inputs.scheduleLocked || !(draft?.edited ?? storedProject)?.schedule) {
+      addShift.closeSheet();
+    } else if (previewPublished) {
+      setPreviewPublished(false);
+    }
+  }, [addShift, canEdit, archived, storedProject, draft, previewPublished]);
+
+  function switchVersion(published: boolean) {
+    setPreviewPublished(published);
+    setFilter('all');
+    setFocusDate(null);
+  }
+
   // Start folded when this project gets a plan. A sync or a draft edit
   // must not close a day the user opened from the calendar.
   const hadSchedule = useRef(false);
@@ -331,9 +350,9 @@ export function SchedulePage() {
   const externalByDate: Map<string, ExternalCalShift[]> | null = isWide && showOtherShifts
     ? (() => {
         const map = new Map<string, ExternalCalShift[]>();
-        for (const p of state.projects) {
+        for (const p of (viewingDraft ? working : state).projects) {
           if (p.id === activeProject.id) continue;
-          if ((p.inputs.status ?? 'active') === 'archived') continue;
+          if ((p.inputs.status ?? 'active') !== 'active') continue;
           const client = p.inputs.clientName || 'Untitled';
           for (const d of p.schedule?.days ?? []) {
             const phaseNames = [...new Map(d.entries.map((e) => [e.phaseId, e.phaseName])).values()];
@@ -349,13 +368,12 @@ export function SchedulePage() {
   const budgetHours = totalBudgetedHours(activeProject.inputs.phaseBudgets);
   const budgetPct = budgetHours > 0 ? Math.round(((schedule?.totalScheduledHours ?? 0) / budgetHours) * 100) : 0;
 
-  const allFolded = (schedule?.days.length ?? 0) > 0
-    && collapsedDays.size >= (schedule?.days.length ?? 0);
+  const allFolded = !!schedule?.days.length && schedule.days.every(day => collapsedDays.has(day.date));
 
   /** Fold or unfold every day at once, from the header. */
   function toggleAllDays() {
     const days = schedule?.days.map((d) => d.date) ?? [];
-    setCollapsedDays((prev) => (prev.size >= days.length ? new Set() : new Set(days)));
+    setCollapsedDays(allFolded ? new Set() : new Set(days));
   }
 
   function toggleDay(date: string) {
@@ -474,6 +492,9 @@ export function SchedulePage() {
                             {p.inputs.clientName || 'Untitled'}
                           </p>
                           <p className="text-xs text-ios-gray-500 truncate">{p.inputs.community}</p>
+                          {canEdit && state.scheduleDrafts[p.id] && (
+                            <p className="text-[11px] font-medium text-amber-800">Schedule draft</p>
+                          )}
                         </div>
                         <span className={`ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-full flex-shrink-0 ${
                           (p.inputs.status ?? 'active') === 'draft' ? 'bg-amber-100 text-amber-700' : 'bg-green-100 text-green-700'
@@ -485,29 +506,85 @@ export function SchedulePage() {
                 </div>
               )}
             </div>
-            {schedule && can(state.access.level, 'exportFiles') && (
+            {!viewingDraft && schedule && can(state.access.level, 'exportFiles') && (
               <ExportScheduleButton project={activeProject} schedule={schedule} />
             )}
-            {!readOnly && !isDirty && <LockButton
+            {!readOnly && (!draft || scheduleLocked) && <LockButton
               isLocked={scheduleLocked}
               onToggle={() =>
                 dispatch({ type: 'SET_LOCK', projectId: activeProject.id, which: 'schedule', locked: !scheduleLocked })
               }
             />}
-            {isDirty && <button type="button" className="text-xs font-semibold text-red-700 p-2"
-              onClick={() => { if (window.confirm('Discard unsaved schedule changes for this project?')) dispatch({ type: 'DISCARD_DRAFT', id: activeProject.id }); }}>
-              Discard draft
-            </button>}
-            {!readOnly && !isDirty && <button
-              onClick={() => {
-                generateAndSaveSchedule(activeProject.id);
-              }}
+            {viewingDraft && (
+              <button
+                type="button"
+                className="text-xs font-semibold text-red-700 px-2 min-h-[40px] shrink-0 hover:bg-red-50 rounded-xl"
+                onClick={() => setConfirmDiscard(true)}
+              >
+                Discard draft
+              </button>
+            )}
+            {!readOnly && !draft && schedule && <button
+              onClick={() => generateAndSaveSchedule(activeProject.id)}
               disabled={scheduleLocked}
-              className="flex-shrink-0 px-3 py-1.5 bg-teal-50 text-teal-600 rounded-xl text-sm font-semibold min-h-[36px] active:opacity-70 lg:hover:opacity-80 disabled:opacity-40"
+              title="Generate a new schedule draft"
+              className="flex-shrink-0 px-3 py-1.5 bg-teal-50 text-teal-700 rounded-xl text-sm font-semibold min-h-[36px] active:opacity-70 lg:hover:opacity-80 disabled:opacity-40"
             >
               Regenerate
             </button>}
           </div>
+
+          {draft && (
+            <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 items-center">
+              <div role="group" aria-label="Schedule version" className="inline-flex bg-ios-gray-100 rounded-xl p-1 gap-1">
+                <button
+                  type="button" aria-pressed={viewingDraft} onClick={() => switchVersion(false)}
+                  className="rounded-lg px-2 sm:px-3 min-h-[34px] text-xs font-semibold text-ios-gray-600 aria-pressed:bg-white aria-pressed:text-teal-800 aria-pressed:shadow-sm"
+                >
+                  Draft
+                </button>
+                <button
+                  type="button" aria-pressed={!viewingDraft} onClick={() => switchVersion(true)}
+                  className="rounded-lg px-2 sm:px-3 min-h-[34px] text-xs font-semibold text-ios-gray-600 aria-pressed:bg-white aria-pressed:text-teal-800 aria-pressed:shadow-sm"
+                >
+                  Published
+                </button>
+              </div>
+              <p className="text-xs text-ios-gray-600 order-last w-full sm:order-none sm:w-auto" role="status">
+                {viewingDraft
+                  ? archived ? 'Archived project · Read only'
+                    : scheduleLocked ? 'Unlock the schedule to continue editing.'
+                    : draftProject ? 'Private on this device. Set the project to Active to publish.'
+                    : 'Private on this device until you publish.'
+                  : 'Read only. Switch to Draft to edit.'}
+              </p>
+              {viewingDraft && !archived && (
+                draftProject ? (
+                  <button
+                    type="button"
+                    className="ml-auto rounded-xl px-3 text-xs sm:text-sm font-semibold min-h-[42px] text-teal-800 bg-teal-50 hover:bg-teal-100"
+                    onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'inputs' })}
+                  >
+                    Open Inputs
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={scheduleLocked}
+                    onClick={() => publishSchedule(activeProject.id)}
+                    className="ml-auto rounded-xl px-2 sm:px-4 text-xs sm:text-sm font-semibold min-h-[42px] bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-40"
+                  >
+                    Publish schedule
+                  </button>
+                )
+              )}
+              {!scheduleDraftsStored && (
+                <p role="alert" className="w-full order-last text-xs font-semibold text-red-700">
+                  Couldn’t save the draft on this device. Keep this tab open to avoid losing your edits.
+                </p>
+              )}
+            </div>
+          )}
 
           {/*
             How much of the budget the plan spends. It sits at the top because
@@ -517,7 +594,12 @@ export function SchedulePage() {
           {schedule && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
             <StaffingStatus schedule={schedule} />
             {budgetHours <= 0 && <span className="text-xs text-ios-gray-600">No budget set</span>}
-            {isDirty && <span className="text-xs font-semibold text-amber-800">{scheduleLocked ? 'Draft · schedule locked' : 'Unsaved draft'}</span>}
+            {!draft && (
+              <span className="text-xs font-medium text-ios-gray-600">
+                {archived ? 'Archived' : draftProject ? 'Draft project' : 'Published'}
+                {!scheduleLocked && ' · Edits create a private draft'}
+              </span>
+            )}
           </div>}
           {schedule && budgetHours > 0 && (
             <div className="mb-2">
@@ -642,6 +724,7 @@ export function SchedulePage() {
                 onPickDate={revealDay}
                 dropDate={drag?.over ?? null}
                 dragging={!!drag}
+                dragHandle={dragHandle}
                 disabled={scheduleLocked}
                 externalByDate={externalByDate}
               />
@@ -671,16 +754,16 @@ export function SchedulePage() {
             <p className="px-6 py-8 text-center text-sm text-ios-gray-600">No shifts were recorded for this completed project.</p>
           ) : !schedule ? (
             <div className="flex flex-col items-center justify-center py-6 lg:py-16 gap-3 px-6 text-center">
-              <p className="text-ios-gray-600 text-sm">No schedule generated yet.</p>
-              <button
-                disabled={scheduleLocked}
-                onClick={() => {
-                generateAndSaveSchedule(activeProject.id);
-              }}
-                className="bg-teal-600 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px] disabled:opacity-50"
-              >
-                Generate Schedule
-              </button>
+              <p className="text-ios-gray-600 text-sm">No schedule has been published yet.</p>
+              {!readOnly && !draft && (
+                <button
+                  disabled={scheduleLocked}
+                  onClick={() => generateAndSaveSchedule(activeProject.id)}
+                  className="bg-teal-700 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px] disabled:opacity-50"
+                >
+                  Generate draft
+                </button>
+              )}
             </div>
           ) : filteredDays.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 gap-2 text-center">
@@ -695,7 +778,7 @@ export function SchedulePage() {
             <div className="pb-6">
               {filteredDays.map((day) => (
                 <DaySection
-                  key={day.date}
+                  key={String(previewPublished) + day.date}
                   day={day}
                   locked={scheduleLocked}
                   collapsed={collapsedDays.has(day.date)}
@@ -724,7 +807,6 @@ export function SchedulePage() {
                   }
                 />
               ))}
-              {isDirty && <FloatingSaveSpacer />}
             </div>
           )}
           </div>
@@ -752,7 +834,7 @@ export function SchedulePage() {
         the entries as they stand rather than regenerating, so a move keeps the
         crew and hours already set on the shift.
       */}
-      {shiftEditor && (
+      {!scheduleLocked && shiftEditor && (
         <ShiftEditSheet
           title={shiftEditor.title}
           subtitle={shiftEditor.subtitle}
@@ -763,7 +845,7 @@ export function SchedulePage() {
         />
       )}
 
-      {copyPicker && (
+      {!scheduleLocked && copyPicker && (
         <DateMoveSheet
           title={`Copy ${copyPicker.label}`}
           confirmLabel="Copy"
@@ -780,7 +862,7 @@ export function SchedulePage() {
         />
       )}
 
-      {removeDay && (
+      {!scheduleLocked && removeDay && (
         <ConfirmSheet
           title="Remove shift"
           message={`Remove ${phasesOn(removeDay).map((p) => p.name).join(' and ')} on ${formatDateLabel(
@@ -795,8 +877,9 @@ export function SchedulePage() {
         />
       )}
 
-      {memberPickerEntry && (
+      {!scheduleLocked && memberPickerEntry && (
         <MemberPickerSheet
+          bookings={bookings}
           project={activeProject}
           entry={memberPickerEntry}
           teamMembers={state.teamMembers}
@@ -808,12 +891,12 @@ export function SchedulePage() {
         />
       )}
 
-      {addShift.sheetOpen && (
+      {!scheduleLocked && addShift.sheetOpen && (
         <AddShiftSheet
           phaseTemplates={state.phaseTemplates}
           defaultDate={schedule?.days[0]?.date ?? activeProject.inputs.targetMoveDate}
           teamMembers={state.teamMembers}
-          projects={state.projects.map(p => p.id === activeProject.id ? activeProject : p)}
+          projects={working.projects.map(p => p.id === activeProject.id ? activeProject : p)}
           projectId={activeProject.id}
           shiftTimes={state.shiftTimes}
           onAdd={(shift) => edit({ kind: 'addShift', shift })}
@@ -821,7 +904,21 @@ export function SchedulePage() {
         />
       )}
 
-      {isDirty && !scheduleLocked && <FloatingSaveButton onSave={saveDraft} />}
+      {draft && confirmDiscard && (
+        <ConfirmSheet
+          title="Discard schedule draft?"
+          message={storedProject?.schedule
+            ? 'This will remove your private edits and leave the published schedule unchanged.'
+            : 'This will remove your private draft. The project will have no schedule.'}
+          confirmLabel="Discard draft"
+          onConfirm={() => {
+            dispatch({ type: 'DISCARD_DRAFT', id: activeProject.id });
+            setConfirmDiscard(false);
+            switchVersion(false);
+          }}
+          onClose={() => setConfirmDiscard(false)}
+        />
+      )}
     </>
   );
 }
@@ -894,8 +991,9 @@ function DaySection({
       {/* Sticky section header */}
       <div
         className="sticky top-0 z-10 w-full flex items-center px-4 py-2.5 bg-ios-gray-100 border-b border-ios-gray-200"
-        {...dragHandle({ date: day.date, label: day.label })}
+        {...dragHandle({ date: day.date, label: day.label, entryIds: day.entries.map(e => e.id) })}
       >
+        {!locked && <span className="hidden lg:block mr-2 text-teal-700" title="Drag all shifts on this day"><DragGrip /></span>}
         <button onClick={onToggle} aria-expanded={!collapsed} className="flex items-center justify-between flex-1 min-w-0 text-left">
           <div className="flex flex-wrap gap-x-2 gap-y-0.5 items-center min-w-0 lg:flex-nowrap">
             <h3 className="text-sm font-bold text-teal-800 flex-shrink-0">{day.label}</h3>
@@ -980,9 +1078,10 @@ function DaySection({
               {/* The phase bar doubles as the grab handle for this one shift. */}
               <div
                 className="px-3 py-2 bg-ios-gray-100 border-b border-ios-gray-200 flex items-center justify-between gap-2"
-                {...dragHandle({ date: day.date, phaseId: phaseEntries[0].phaseId, label: `${phaseName} · ${day.label}` })}
+                {...dragHandle({ date: day.date, phaseId: phaseEntries[0].phaseId, entryIds: phaseEntries.map(e => e.id), label: `${phaseName} · ${day.label}` })}
               >
-                <p className="text-xs font-bold text-teal-700 uppercase tracking-wide min-w-0 truncate">{phaseName}</p>
+                {!locked && <span className="hidden lg:block text-teal-700" title="Drag this shift"><DragGrip /></span>}
+                <p className="flex-1 text-xs font-bold text-teal-700 uppercase tracking-wide min-w-0 truncate">{phaseName}</p>
                 {/*
                   The clock window, so a start time set on this shift is visible
                   where it was set rather than only in the plan and the exports.
@@ -1265,22 +1364,23 @@ function EntryRow({
 }
 
 function MemberPickerSheet({
+  bookings,
   project,
   entry,
   teamMembers,
   onSelect,
   onClose,
 }: {
+  bookings: ExternalBookings;
   project: Project;
   entry: ScheduleEntry;
   teamMembers: TeamMember[];
   onSelect: (memberId: string | null, memberName: string | null) => void;
   onClose: () => void;
 }) {
-  const { state } = useApp();
   const withoutSlot = { ...project, schedule: project.schedule && { ...project.schedule,
     days: project.schedule.days.map(d => ({ ...d, entries: d.entries.filter(e => e.id !== entry.id) })) } };
-  const options = crewOptions(entry, teamMembers, withoutSlot, bookingContext(state, project.id));
+  const options = crewOptions(entry, teamMembers, withoutSlot, bookings);
   const approved = teamMembers.filter((m) => approvedForRole(m, entry.phaseId, entry.role));
   const notApproved = teamMembers.filter((m) => !approvedForRole(m, entry.phaseId, entry.role));
 

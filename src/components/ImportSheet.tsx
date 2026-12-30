@@ -132,8 +132,8 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
     if (updated !== project) {
       if (updated.schedule && staffingSummary(updated.schedule).overMax &&
           !window.confirm('This schedule exceeds a weekly hour limit. Import it with the warning?')) return;
-      if (target === 'new') dispatch({ type: 'CREATE_PROJECT', project: updated });
-      else dispatch({ type: 'REPLACE_PROJECT', project: updated });
+      if (target === 'new') dispatch({ type: 'CREATE_PROJECT', project });
+      dispatch({ type: 'SET_SCHEDULE_DRAFT', project: updated });
     }
     dispatch({ type: 'SET_ACTIVE_PROJECT', id: updated.id });
     // Creating a project jumps to its Input tab, which would unmount this sheet
@@ -265,7 +265,9 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
                 </svg>
               </div>
               <p className="text-sm text-teal-900 font-semibold">
-                {outcome.added} shift{outcome.added === 1 ? '' : 's'} added to {outcome.name}
+                {outcome.added
+                  ? outcome.added + ' shift' + (outcome.added === 1 ? '' : 's') + ' added to the schedule draft for ' + outcome.name
+                  : 'No new shifts to add'}
               </p>
               {outcome.skipped > 0 && (
                 <p className="text-xs text-ios-gray-600 max-w-sm">
@@ -305,7 +307,7 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
                 {openProjects.map((p) => (
                   <option key={p.id} value={p.id} disabled={!!importTargetIssue(p, state.scheduleDrafts)}>
                     {p.inputs.clientName || 'Untitled'}
-                    {p.inputs.scheduleLocked ? ' (locked)' : state.scheduleDrafts[p.id] ? ' (unsaved schedule)' :
+                    {p.inputs.scheduleLocked ? ' (locked)' : state.scheduleDrafts[p.id] ? ' (schedule draft)' :
                       p.schedule ? ' (adds to its schedule)' : ''}
                   </option>
                 ))}
@@ -328,7 +330,7 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
               disabled={includedCount === 0 || !!targetIssue || !can(state.access.level, 'editSchedule')}
               className="w-full py-3 rounded-xl bg-teal-600 text-white font-semibold min-h-[48px] disabled:opacity-40"
             >
-              Import {includedCount} Shift{includedCount === 1 ? '' : 's'}
+              Import {includedCount} shift{includedCount === 1 ? '' : 's'} into draft
             </button>
           </div>
         )}
