@@ -4,6 +4,7 @@ import { OutreachDialog } from './OutreachDialog';
 import { useApp, useBeforeUnload } from '../store/AppContext';
 import type { CrmActivity, CrmContact, CrmRelationship } from '../types';
 import { supabase } from '../lib/supabase';
+import { communityMembers, communityName, communityRecords, isCommunity } from '../lib/communities';
 import { communityRoster, contactSummary } from '../lib/contacts';
 import { type CompletedClient, moveDateLabel } from '../lib/completedProjects';
 import { toISODate } from '../lib/dateUtils';
@@ -170,7 +171,12 @@ function ProjectHistory({ contact }: { contact: CrmContact }) {
       });
     return () => controller.abort();
   }, []);
-  const { active, archived } = contactHistory(contact, state.projects, state.crmContacts, history);
+  const { active, archived, roles } = contactHistory(contact, state.projects, state.crmContacts, history);
+  function assignments(projectId: string) {
+    return roles.get(projectId)?.map(role => (
+      <span key={role} className="block mt-1 text-xs text-teal-800 font-medium break-words">{role}</span>
+    ));
+  }
   function open(id: string) {
     const project = state.projects.find(p => p.id === id);
     if (!project) return;
@@ -184,6 +190,7 @@ function ProjectHistory({ contact }: { contact: CrmContact }) {
       <h3 className="text-base font-semibold">Current projects ({active.length})</h3>
       {active.map(({project:p,dates}) => <button key={p.id} className="w-full text-left py-3 border-b border-ios-gray-200 hover:bg-teal-50" onClick={() => open(p.id)}>
         <span className="font-semibold break-words">{p.inputs.clientName || p.inputs.projectName} →</span>
+        {assignments(p.id)}
         <span className="block text-ios-gray-600 mt-1 text-xs">{p.inputs.status === 'draft' ? 'Draft · ' : ''}
           {dates.length ? dates.map(dayLabel).join(', ') : p.inputs.targetMoveDate ? 'Target · ' + dayLabel(p.inputs.targetMoveDate) : 'No date yet'}</span>
       </button>)}
@@ -191,6 +198,7 @@ function ProjectHistory({ contact }: { contact: CrmContact }) {
       {archived.map(m => <button key={m.id} disabled={!m.projectId}
         className="w-full text-left py-3 border-b border-ios-gray-200 enabled:hover:bg-teal-50" onClick={() => m.projectId && open(m.projectId)}>
         <span className="font-semibold break-words">{m.name}{m.projectId && ' →'}</span>
+        {m.projectId && assignments(m.projectId)}
         <span className="block text-ios-gray-600 mt-1 text-xs">{[moveDateLabel(m), m.room && 'Room ' + m.room, m.moveType].filter(Boolean).join(' · ')}</span>
       </button>)}
       {!active.length && !archived.length && status !== 'loading' && <p className="mt-2 text-ios-gray-600">No linked projects yet.</p>}
@@ -219,7 +227,14 @@ export function CrmContactProfile({ contact, today, edit, close, open }: {
     };
   }, []);
   const matches = possibleMatches(contact, state.crmContacts);
-  const roster = communityRoster(state.crmContacts, contact.company || contact.name).filter(c => c.id !== contact.id);
+  const memberships = communityRecords(state.crmContacts).flatMap(office => {
+    const group = state.communityGroups.find(g => g.id === office.id);
+    const people = communityMembers(office, state.crmContacts, group);
+    const self = people.find(m => m.contact.id === contact.id);
+    return self ? [{ office, self, people }] : [];
+  });
+  const roster = memberships.length || isCommunity(contact) ? [] :
+    communityRoster(state.crmContacts, contact.company || contact.name).filter(c => c.id !== contact.id);
   const linked = relatedProjects(contact, state.projects);
   const blocked = row.status === 'Do not contact';
   function exit() {
@@ -278,6 +293,17 @@ export function CrmContactProfile({ contact, today, edit, close, open }: {
                     <dd className="mt-1 whitespace-pre-wrap text-sm break-words">{value}</dd></div>
                 ))}
               </dl>
+              {memberships.map(({ office, self, people }) => (
+                <section key={office.id} className="pt-3 border-t border-ios-gray-200">
+                  <h3 className="font-semibold">{communityName(office)}</h3>
+                  <p className="text-sm mt-1 text-teal-800">{self.role}{self.coordinator && ' · Move Day coordinator'}</p>
+                  {people.filter(m => m.contact.id !== contact.id).map(m =>
+                    <button type="button" key={m.contact.id} onClick={() => open(m.contact)}
+                      className={link + ' text-left w-full break-words'}>
+                      {[m.contact.name || m.contact.company, m.role, m.coordinator && 'Move Day coordinator'].filter(Boolean).join(' · ')} →
+                    </button>)}
+                </section>
+              ))}
               {!!roster.length && <section className="pt-3 border-t border-ios-gray-200">
                 <h3 className="font-semibold">At the same company</h3>
                 {roster.map(c => <button key={c.id} onClick={() => open(c)}

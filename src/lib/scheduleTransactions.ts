@@ -1,3 +1,4 @@
+import { equal } from './sameStoredValue';
 import type { AppState, Project, ProjectInputs, ScheduleEntry } from '../types';
 import { can } from './access';
 import { shiftTimeRange } from './dateUtils';
@@ -7,15 +8,6 @@ import { buildExternalBookings, reviewStaffing, staffingSummary } from './staffi
 import { regenerationPreview, validatePhaseDates } from './scheduleValidation';
 
 type PlanningState = Pick<AppState, 'projects' | 'scheduleDrafts' | 'teamMembers' | 'shiftTimes' | 'phaseTemplates' | 'lists' | 'auctionSettings'>;
-const equal = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false;
-  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
-  // JSON omits optional undefined fields on reload and cloud round trips.
-  return Object.keys(x).every(k => equal(x[k], y[k])) && Object.keys(y).every(k => k in x || y[k] === undefined);
-};
-
 export const scheduleKeys = [
   'phaseDateMoves', 'shiftEdits', 'addedShifts', 'removedShifts', 'shiftNotes', 'shiftStartTimes', 'dateOverrides',
 ] as const;

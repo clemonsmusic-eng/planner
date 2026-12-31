@@ -1,4 +1,5 @@
 import * as store from '../storage';
+import { communityGroupFromRow } from '../communities';
 import type {
   AutomationRecord, AutomationSettings, CrmRelationship, AuctionAppSettings, ChecklistTemplateSection, CrmContact, ListCategory,
   PhaseTemplate, Project, ServiceCategory, ShiftTimeSettings, SupplyItem, TeamMember,
@@ -308,6 +309,7 @@ const crmContacts: Entity<CrmContact> = {
  */
 interface Setting { key: string; value: unknown }
 
+const groupPrefix = 'community_group/';
 const appSettings: Entity<Setting> = {
   key: 'appSettings',
   table: 'app_settings',
@@ -316,8 +318,11 @@ const appSettings: Entity<Setting> = {
     { key: 'shift_times', value: store.loadShiftTimes() },
     { key: 'auction', value: store.loadAuctionSettings() },
     { key: 'automation_rules', value: store.loadAutomationSettings() },
+    ...store.loadCommunityGroups().map(group => ({ key: groupPrefix + group.id, value: group })),
   ],
   applyLocal: (rows) => {
+    store.saveCommunityGroupsLocal(rows.filter(r => r.key.startsWith(groupPrefix))
+      .map(r => communityGroupFromRow(r.key.slice(groupPrefix.length), r.value)));
     for (const row of rows) {
       if (row.key === 'shift_times') store.saveShiftTimesLocal(row.value as ShiftTimeSettings);
       if (row.key === 'automation_rules') store.saveAutomationSettingsLocal(row.value as AutomationSettings);

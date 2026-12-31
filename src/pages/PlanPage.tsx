@@ -1,3 +1,4 @@
+import { ProjectLogistics } from '../components/ProjectLogistics';
 import { StaffingStatus } from '../components/StaffingStatus';
 import { reviewStaffing } from '../lib/staffing';
 import { bookingContext } from '../lib/scheduleTransactions';
@@ -131,6 +132,7 @@ export function PlanPage() {
               </svg>
             </button>
           )}
+          <ProjectLogistics key={activeProject.id} project={activeProject} mode="plan" />
           {state.scheduleDrafts[activeProject.id] && (
             <button type="button" className="block w-full text-left bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900"
               onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', tab: 'schedule' })}>

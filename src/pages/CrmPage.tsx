@@ -4,7 +4,9 @@ import { toISODate } from '../lib/dateUtils';
 import { CrmContactProfile } from '../components/CrmContactProfile';
 import { CrmSavedViews } from '../components/CrmSavedViews';
 import { useApp } from '../store/AppContext';
-import { communityAddress, communityRoster } from '../lib/contacts';
+import { communityAddress } from '../lib/contacts';
+import { communityMembers } from '../lib/communities';
+import { CommunityDirectory } from '../components/CommunityDirectory';
 import { cleanView, columns, directoryRows, linkedCounts, views, type Column, type View } from '../lib/crmDirectory';
 import { CrmImportSheet } from '../components/CrmImportSheet';
 import { CrmExportSheet } from '../components/CrmExportSheet';
@@ -32,6 +34,7 @@ export function CrmPage() {
   const heading = community?.company || community?.name || '';
   const [options, setOptions] = useState(cleanView);
   const [today, setToday] = useState(() => toISODate(new Date()));
+  const [showGroups, setShowGroups] = useState(false);
   const [profileId, setProfileId] = useState(state.crmContactId);
   const profile = crmContacts.find(contact => contact.id === profileId);
   useEffect(() => setProfileId(state.crmContactId), [state.crmContactId]);
@@ -49,8 +52,8 @@ export function CrmPage() {
   const scope = useMemo(() => {
     if (!crmCommunityId) return crmContacts;
     if (!community) return [];
-    return [community, ...communityRoster(crmContacts, heading).filter((row) => row.id !== crmCommunityId)];
-  }, [crmContacts, crmCommunityId, community, heading]);
+    return communityMembers(community, crmContacts, state.communityGroups.find(g => g.id === community.id)).map(m => m.contact);
+  }, [crmContacts, crmCommunityId, community, state.communityGroups]);
   const counts = useMemo(() => linkedCounts(state.projects, crmContacts), [state.projects, crmContacts]);
   const types = useMemo(() => Array.from(new Set(scope.map((c) => c.contactType?.trim()).filter(Boolean)))
     .sort((a, b) => a.localeCompare(b)), [scope]);
@@ -101,7 +104,12 @@ export function CrmPage() {
           </div>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-2xl md:text-3xl font-semibold break-words min-w-0">{crmCommunityId ? heading || 'Community' : 'CRM'}</h1>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 items-center min-w-0">
+            <h1 className="text-2xl md:text-3xl font-semibold break-words min-w-0">{crmCommunityId ? heading || 'Community' : 'CRM'}</h1>
+            <button type="button" className={actionStyle + ' bg-teal-50 border border-teal-100'} onClick={() => setShowGroups(true)}>
+              {community ? 'Manage contacts' : 'Communities'}
+            </button>
+          </div>
           <div className="flex flex-wrap items-center gap-1 md:gap-2">
             {!crmCommunityId && (
               <button onClick={(e) => { e.currentTarget.focus(); setTransfer('import'); }} className={actionStyle}>
@@ -144,7 +152,7 @@ export function CrmPage() {
             <button key={view} aria-pressed={options.view === view}
               onClick={() => changeView(view)}
               className={'py-3.5 text-sm border-b-2 ' + (options.view === view ? 'border-teal-600 font-semibold text-teal-700' : 'border-transparent font-medium text-ios-gray-600 hover:text-teal-800')}>
-              {views[view]}
+              {view === 'community' ? 'Community records' : views[view]}
             </button>
           ))}
         </div>
@@ -161,7 +169,7 @@ export function CrmPage() {
             <CrmSavedViews options={options} visible={visible} apply={(o, v) => { setOptions(o); setVisible(v); }} />
             </div>
             <select aria-label="Filter view" className={selectStyle + ' md:hidden'} value={options.view} onChange={(e) => changeView(e.target.value as View)}>
-              {viewKeys.map((view) => <option key={view} value={view}>{view === 'all' ? 'All' : views[view]}</option>)}
+              {viewKeys.map((view) => <option key={view} value={view}>{view === 'all' ? 'All' : view === 'community' ? 'Community records' : views[view]}</option>)}
             </select>
             <select aria-label="Filter by type" value={options.type} className={selectStyle + ' md:w-36'} onChange={(e) => setOptions({ ...options, type: e.target.value })}>
               <option value="">All types</option>
@@ -218,6 +226,7 @@ export function CrmPage() {
           )}
         </div>
       </section>
+      {showGroups && <CommunityDirectory initialId={community?.id} close={() => setShowGroups(false)} />}
       {profile && <CrmContactProfile key={profile.id} contact={profile} today={today}
         edit={() => setEditor(profile)} close={() => setProfileId(undefined)} open={row => setProfileId(row.id)} />}
       {editor && <CrmContactEditor original={editor === 'new' ? null : editor}

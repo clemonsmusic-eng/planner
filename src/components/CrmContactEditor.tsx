@@ -31,6 +31,8 @@ export function CrmContactEditor({ original, types, initialType, company, onSave
   const matches = possibleMatches(draft, state.crmContacts);
   const relationship = state.crmRelationships.find(row => row.id === draft.id);
   const [historyAtOpen] = useState(relationship?.updatedAt);
+  const coordinatorFor = state.communityGroups.filter(g => g.coordinatorId === draft.id)
+    .map(g => state.crmContacts.find(c => c.id === g.id)).filter((c): c is CrmContact => !!c).map(c => c.company || c.name);
   const linked = original ? projectsUsingContact(state.projects, original.id) : [];
   const projectNames = linked.map((p) => p.inputs.clientName || p.inputs.projectName || 'Untitled').join(', ');
   const current = state.crmContacts.find((c) => c.id === draft.id);
@@ -134,6 +136,10 @@ export function CrmContactEditor({ original, types, initialType, company, onSave
             {confirmation === 'delete' && (
               <p>Deleting this contact also removes its activity history and any pending follow-up.</p>
             )}
+            {confirmation === 'delete' && !!coordinatorFor.length &&
+              <p className="p-3 bg-amber-50 rounded-lg break-words text-amber-900">
+                This will remove the Move Day coordinator for {coordinatorFor.join(', ')}.
+              </p>}
             {confirmation === 'delete' && linked.length > 0 &&
               <p className="p-3 bg-amber-50 rounded-lg break-words text-amber-900">
                 Used by {linked.length} project{linked.length === 1 ? '' : 's'} ({projectNames}). Deleting this contact will break those links.

@@ -10,7 +10,7 @@ import {
 } from './outbox';
 import { errorDetail, errorSummary } from './errors';
 import { countOutstanding, sweepFiles } from '../fileStore';
-import { loadProjects } from '../storage';
+import { loadProjects, loadCrmContacts } from '../storage';
 
 /**
  * Keeping this device and the server in step.
@@ -52,7 +52,7 @@ const primaryKey = (entity: string) => entity === 'appSettings' ? 'key' : 'id';
 // Multiple devices may create or update the same occurrence while offline.
 const protectWorkflow = (entity: string, id: string) =>
   entity === 'crmRelationships' || entity === 'automationRecords' ||
-  (entity === 'appSettings' && id === 'automation_rules');
+  (entity === 'appSettings' && (id === 'automation_rules' || id.startsWith('community_group/')));
 type TeamStatus = 'waiting' | 'checking' | 'confirmed' | 'failed' | 'conflict' | 'unknown';
 
 export interface SyncState {
@@ -296,6 +296,13 @@ async function readConflict(entity: Entity, pending: Pending, mine: unknown): Pr
 function describe(entity: Entity, mine: any, theirs: any): { mine: string; theirs: string } {
   const line = (v: any) => {
     if (!v) return 'Deleted';
+    if (entity.key === 'appSettings' && v.key?.startsWith('community_group/')) {
+      const contacts = loadCrmContacts();
+      const office = contacts.find(c => c.id === v.value?.id);
+      const lead = contacts.find(c => c.id === v.value?.coordinatorId);
+      return [office?.company || office?.name || 'Community', lead?.name || lead?.company || 'No coordinator',
+        (v.value?.members?.length ?? 0) + ' assigned roles'].join(' · ');
+    }
     if (entity.key === 'appSettings' && v.key === 'automation_rules') {
       return 'Automation rules · ' + (v.value?.custom?.length ?? 0) + ' custom · ' +
         (v.value?.disabled?.length ?? 0) + ' disabled · ' + v.value?.horizon + ' days ahead';
@@ -372,13 +379,14 @@ async function pullAll(session: number, joining = false): Promise<boolean> {
     // Only the collections the user reorders carry a sort column; asking for
     // it on the others is a 400, not an ignored hint.
     const rows: Record<string, any>[] = [];
-    if (['crmContacts', 'crmRelationships', 'automationRecords'].includes(entity.key)) {
+    if (['crmContacts', 'crmRelationships', 'automationRecords', 'appSettings'].includes(entity.key)) {
       // Do not silently truncate decisions or contact history at the API row cap.
       // Page by primary key so edits to earlier pages don't shift later offsets.
       const pageSize = 500;
+      const column = primaryKey(entity.key);
       while (true) {
-        let page = supabase.from(entity.table).select('*').order('id').limit(pageSize);
-        if (rows.length) page = page.gt('id', rows[rows.length - 1].id);
+        let page = supabase.from(entity.table).select('*').order(column).limit(pageSize);
+        if (rows.length) page = page.gt(column, rows[rows.length - 1][column]);
         const { data, error } = await page;
         if (error) throw error;
         rows.push(...(data ?? []));

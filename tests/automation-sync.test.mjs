@@ -38,8 +38,8 @@ function database() {
         let matches = rows.filter(row => Object.entries(filters).every(([key, v]) => row[key] === v));
         if (!op) {
           if (after && db.failPage === table) return { error: new Error('page unavailable') };
-          if (after) matches = matches.filter(row => row.id > after);
-          if (order === 'id') matches.sort((a, b) => a.id.localeCompare(b.id));
+          if (after) matches = matches.filter(row => row[pk] > after);
+          if (order === pk) matches.sort((a, b) => a[pk].localeCompare(b[pk]));
           return { data: matches.slice(0, max) };
         }
         if (op === 'insert' && rows.some(r => r[pk] === value[pk])) return { error: { code: '23505' } };
@@ -54,7 +54,7 @@ function database() {
         select() { return this; },
         eq(key, v) { filters[key] = v; return this; },
         order(key) { order = key; return this; },
-        gt(key, v) { assert.equal(key, 'id'); after = v; return this; },
+        gt(key, v) { assert.equal(key, pk); after = v; return this; },
         limit(n) { max = Math.min(1000, n); return this; },
         insert(row) { op = 'insert'; value = row; return this; },
         update(row) { op = 'update'; value = row; return this; },
@@ -202,4 +202,27 @@ test('a failed page preserves the prior snapshot and retry fetches all rows past
     assert.equal(load().length, 1002);
     assert.deepEqual(new Set(load().map(r => r.id)), new Set(db.tables[table].map(r => r.id)));
   }
+});
+
+test('a community coordinator syncs by community, with independent edits and stale update protection', async () => {
+  const db = database();
+  const desktop = await device(db);
+  const phone = await device(db);
+  const group = (id, coordinatorId) => ({ id, coordinatorId, members:[{contactId:coordinatorId,role:'Move coordinator'}], excludedIds:[] });
+  desktop.saveCommunityGroups([group('west','c1')]);
+  await desktop.sync();
+  phone.saveCommunityGroups([group('east','c2')]);
+  await phone.sync();
+  assert.equal(phone.loadCommunityGroups().length,2);
+  await desktop.sync();
+  assert.equal(desktop.loadCommunityGroups().find(g=>g.id==='east').coordinatorId,'c2');
+  assert.equal(db.tables.app_settings.length,2);
+  desktop.saveCommunityGroups([group('west','c3'),group('east','c2')]);
+  phone.saveCommunityGroups([group('west','c4'),group('east','c2')]);
+  await desktop.sync();
+  await phone.sync();
+  assert.equal(phone.getSyncState().phase,'conflict');
+  assert.equal(phone.getSyncState().conflicts[0].id,'community_group/west');
+  assert.equal(phone.loadCommunityGroups().find(g=>g.id==='west').coordinatorId,'c4');
+  assert.equal(db.tables.app_settings.find(r=>r.key==='community_group/west').value.coordinatorId,'c3');
 });

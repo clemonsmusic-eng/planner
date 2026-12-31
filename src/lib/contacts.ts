@@ -1,4 +1,4 @@
-import type { ContactDetails, CrmContact, Project, ProjectContact } from '../types';
+import type { ContactDetails, CrmContact, Project, ProjectContact, ProjectInputs } from '../types';
 
 /**
  * Reading a project's contacts.
@@ -99,6 +99,15 @@ export function communityAddress(crm: CrmContact[], community: string): string {
   );
 }
 
+/** All places that may reference the CRM, including multiple roles at the same contractor.
+ * Keep these separate from the customer contact list used for client messages.
+ */
+export function projectContactLinks(inputs: Pick<ProjectInputs, 'contacts' | 'contractors'>): ProjectContact[] {
+  const contacts = inputs.contacts ?? [];
+  if (!inputs.contractors?.length) return contacts;
+  return [...contacts, ...inputs.contractors.flatMap(provider => provider.contacts ?? [])];
+}
+
 /**
  * Which projects point at a CRM entry.
  *
@@ -106,7 +115,7 @@ export function communityAddress(crm: CrmContact[], community: string): string {
  * that and names what it would break.
  */
 export function projectsUsingContact(projects: Project[], crmId: string): Project[] {
-  return projects.filter((p) => (p.inputs.contacts ?? []).some((c) => c.crmId === crmId));
+  return projects.filter((p) => projectContactLinks(p.inputs).some((c) => c.crmId === crmId));
 }
 
 /**

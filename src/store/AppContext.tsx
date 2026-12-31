@@ -16,7 +16,9 @@ import { useAuth, clampToCeiling } from './AuthContext';
 import { isRemoteEnabled } from '../lib/supabase';
 import { isAdopted, onRemoteChange, sync, start as startSync, stop as stopSync } from '../lib/sync/engine';
 import { defaults, normalizeSettings } from '../lib/automationSettings';
-import type { AutomationSettings, AutomationRecord, CrmRelationship, AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, PhaseTemplate, ListCategory, AuctionAppSettings, ProjectStatus, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ServiceCategory, LoggedHours } from '../types';
+import { equal } from '../lib/sameStoredValue';
+import { communityMembers, isCommunity, emptyGroup } from '../lib/communities';
+import type { CommunityGroup, AutomationSettings, AutomationRecord, CrmRelationship, AppState, CrmContact, Project, TabName, TeamMember, ProjectInputs, PhaseTemplate, ListCategory, AuctionAppSettings, ProjectStatus, ChecklistTemplateSection, ChecklistTemplateItem, ProjectChecklist, ManualShift, ProjectDocuments, SupplyItem, ShiftTimeSettings, ServiceCategory, LoggedHours } from '../types';
 import {
   loadProjects, saveProjects,
   loadTeamMembers, saveTeamMembers,
@@ -29,7 +31,7 @@ import {
   loadShiftTimes, saveShiftTimes, DEFAULT_SHIFT_TIMES, saveSupplyCategories,
   loadServices, saveServices,
   loadAccess, saveAccess, type AccessState,
-  loadCrmContacts, saveCrmContacts, loadCrmRelationships, saveCrmRelationships,
+  loadCommunityGroups, saveCommunityGroups, loadCrmContacts, saveCrmContacts, loadCrmRelationships, saveCrmRelationships,
   loadAutomationRecords, saveAutomationRecords, loadAutomationSettings, saveAutomationSettings,
 } from '../lib/storage';
 import { openScheduleDrafts } from '../lib/scheduleDrafts';
@@ -222,8 +224,18 @@ function reducer(state: AppState, action: Action): AppState {
       const ids = new Set(action.contacts.map(c => c.id));
       const crmRelationships = state.crmRelationships.filter(r => ids.has(r.id));
       if (crmRelationships.length !== state.crmRelationships.length) saveCrmRelationships(crmRelationships);
+      const removed = new Set(state.crmContacts.filter(c => !ids.has(c.id)).map(c => c.id));
+      let communityGroups = state.communityGroups;
+      if (removed.size) {
+        communityGroups = communityGroups.map(g => removed.has(g.id) ? emptyGroup(g.id) : {
+          ...g, members: g.members.filter(m => !removed.has(m.contactId)),
+          excludedIds: g.excludedIds.filter(id => !removed.has(id)),
+          coordinatorId: g.coordinatorId && !removed.has(g.coordinatorId) ? g.coordinatorId : undefined,
+        });
+        if (!equal(communityGroups, state.communityGroups)) saveCommunityGroups(communityGroups);
+      }
       saveCrmContacts(action.contacts);
-      return { ...state, crmContacts: action.contacts, crmRelationships };
+      return { ...state, crmContacts: action.contacts, crmRelationships, communityGroups };
     }
 
     case 'SET_ACCESS': {
@@ -273,7 +285,7 @@ const initialState: AppState = {
   supplyCategories: [],
   shiftTimes: DEFAULT_SHIFT_TIMES,
   services: [],
-  crmContacts: [], crmRelationships: [], automationRecords: [], automationSettings: defaults,
+  communityGroups: [], crmContacts: [], crmRelationships: [], automationRecords: [], automationSettings: defaults,
   scheduleDrafts: {},
   access: { level: 'team', passcodes: DEFAULT_PASSCODES },
 };
@@ -300,6 +312,8 @@ interface AppContextValue {
   publishSchedule: (projectId: string | string[]) => Promise<boolean>;
   scheduleDraftsStored: boolean;
   canEditProject: (project: Project) => boolean;
+  saveCommunityGroup: (next: CommunityGroup, original?: CommunityGroup) => boolean;
+  saveLogistics: (id: string, change: Pick<ProjectInputs, 'contractors' | 'extraStops'>) => boolean;
   saveCrmRelationship: (next: CrmRelationship, original?: CrmRelationship) => boolean;
   saveAutomationRecord: (row: AutomationRecord) => boolean;
   updateAutomationSettings: (settings: AutomationSettings) => void;
@@ -377,7 +391,7 @@ function PlannerProvider({ children, owner }: { children: ReactNode; owner: stri
       supplyCategories: loadSupplyCategories(),
       shiftTimes: loadShiftTimes(),
       services: loadServices(),
-      crmContacts: loadCrmContacts(), crmRelationships: loadCrmRelationships(),
+      communityGroups: loadCommunityGroups(), crmContacts: loadCrmContacts(), crmRelationships: loadCrmRelationships(),
       automationRecords: loadAutomationRecords(), automationSettings: loadAutomationSettings(),
       access: loadAccess(),
     };
@@ -571,6 +585,44 @@ function PlannerProvider({ children, owner }: { children: ReactNode; owner: stri
     return state.teamMembers.some(m => m.id === project.inputs.projectManagerId && m.profileId === session?.user.id);
   }
 
+  function saveCommunityGroup(next: CommunityGroup, original?: CommunityGroup) {
+    if (access.level !== 'admin') return false;
+    const community = state.crmContacts.find(c => c.id === next.id && isCommunity(c));
+    const current = state.communityGroups.find(g => g.id === next.id);
+    if (!community || !equal(current ?? emptyGroup(next.id), original ?? emptyGroup(next.id))) {
+      window.alert('The community changed during editing. Reopen it to review the latest contacts.');
+      return false;
+    }
+    const available = new Set(communityMembers(community, state.crmContacts, next).map(m => m.contact.id));
+    if (next.coordinatorId && (!available.has(next.coordinatorId) ||
+        state.crmRelationships.some(r => r.id === next.coordinatorId && r.status === 'Do not contact'))) {
+      window.alert('Choose a current community contact who can be contacted.');
+      return false;
+    }
+    const group = { ...next, members: next.members.filter(m => available.has(m.contactId)).map(m => ({ ...m, role: m.role.trim() })) };
+    const communityGroups = [...state.communityGroups.filter(g => g.id !== next.id), group];
+    saveCommunityGroups(communityGroups);
+    dispatch({ type: 'LOAD_STATE', state: { communityGroups } });
+    if (isRemoteEnabled && session) void sync();
+    return true;
+  }
+
+  // These project details can arrive after the crew schedule is locked.
+  // Preserve every planning field, the published schedule and all private drafts.
+  function saveLogistics(id: string, change: Pick<ProjectInputs, 'contractors' | 'extraStops'>) {
+    const current = state.projects.find(p => p.id === id);
+    if (!current || !canEditProject(current)) return false;
+    const inputs = { ...current.inputs };
+    if (change.contractors) inputs.contractors = change.contractors;
+    if (change.extraStops) inputs.extraStops = change.extraStops;
+    const updated = { ...current, inputs, updatedAt: new Date().toISOString() };
+    const projects = state.projects.map(p => p.id === id ? updated : p);
+    saveProjects(projects);
+    dispatch({ type: 'LOAD_STATE', state: { projects } });
+    if (isRemoteEnabled && session) void sync();
+    return true;
+  }
+
   function saveCrmRelationship(next: CrmRelationship, original?: CrmRelationship) {
     if (access.level !== 'admin') return false;
     const current = state.crmRelationships.find(r => r.id === next.id);
@@ -617,7 +669,7 @@ function PlannerProvider({ children, owner }: { children: ReactNode; owner: stri
         state: guarded, dispatch: guardedDispatch, confirmLeave, registerDraft, activeProject, generateAndSaveSchedule,
         toggleChecklistItem, setChecklistDueDate, setChecklistNote,
         addChecklistItem, removeChecklistItem, restoreChecklistItems, resetChecklistProgress,
-        updateDocuments, publishSchedule, scheduleDraftsStored, canEditProject,
+        updateDocuments, publishSchedule, scheduleDraftsStored, canEditProject, saveLogistics, saveCommunityGroup,
         saveCrmRelationship, saveAutomationRecord, updateAutomationSettings,
       }}
     >

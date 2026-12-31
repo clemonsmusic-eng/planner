@@ -1,5 +1,6 @@
 import type { CrmContact, Project } from '../types';
-import { communityRoster, resolveContact } from './contacts';
+import { resolveContact } from './contacts';
+import { projectCommunity } from './communities';
 
 export interface DirectoryContact {
   name: string;
@@ -67,9 +68,10 @@ function moveFor(history: CompletedClient | undefined, project: Project | undefi
     : clientName || projectName || 'Unnamed project';
   const location = editable ? inputs.community.trim() : history?.community || inputs?.community?.trim() || '';
   // A change of community replaces the old roster in project inputs.
-  const keepLink = !editable || inputs.contacts?.some((row) => row.crmId === history?.crm_id);
+  const keepLink = !editable || (inputs.communityId ? inputs.communityId === history?.crm_id :
+    inputs.contacts?.some((row) => row.crmId === history?.crm_id));
   const linked = crm.find((c) => keepLink && c.id === history?.crm_id)
-    ?? communityRoster(crm, location).find((c) => /^community$/i.test(c.contactType?.trim() || ''));
+    ?? projectCommunity({ community: location, communityId: inputs?.communityId, contacts: inputs?.contacts }, crm);
   const contacts = [...(history?.contacts ?? [])];
   for (const person of projectContacts(project, crm)) {
     if (!contacts.some((c) => c.name.toLowerCase() === person.name.toLowerCase())) contacts.push(person);

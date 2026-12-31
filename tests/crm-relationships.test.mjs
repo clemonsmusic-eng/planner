@@ -4,13 +4,19 @@ import { build } from 'esbuild';
 
 const bundle = await build({
   stdin: {
-    contents: "export * from './src/lib/crmDirectory'; export * from './src/lib/crmRelationships';",
+    contents: `
+      export * from './src/lib/crmDirectory';
+      export * from './src/lib/crmRelationships';
+      export * from './src/lib/contacts';
+      export { outreachRecipients } from './src/lib/outreach';
+    `,
     resolveDir: process.cwd(),
   },
   bundle: true, format: 'esm', platform: 'node', write: false,
 });
 const { contactMetrics, createRelationship, completeFollowUp, directoryRows, linkedCounts, cleanView,
-  lastInteraction, possibleMatches, followUpTiming, contactHistory, validDate } = await import(
+  lastInteraction, possibleMatches, followUpTiming, contactHistory, validDate,
+  projectContactLinks, projectsUsingContact, outreachRecipients } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text + '\n//# sourceURL=crm-relationships.mjs').toString('base64'));
 
 const today = '2026-12-28';
@@ -100,4 +106,42 @@ test('community history includes repeat moves, direct links and confirmed calend
   assert.equal(staff.archived.length, 1);
   assert.equal(linkedCounts(projects, contacts).get('office'), 2);
   assert.equal(linkedCounts(projects, contacts).get('rep'), 2);
+});
+
+test('multiple contractor roles count once per project and expose linked jobs before CRM deletion', () => {
+  const provider = { company: 'North Park', service: 'Moving', contacts: [
+    { id: 'sales', role: 'Sales rep', crmId: 'contact' },
+    { id: 'lead', role: 'Driver', crmId: 'contact', primary: true },
+    { id: 'local', role: 'Office', crmId: null, details: { name: rep.name } },
+  ] };
+  const active = { id: 'active', inputs: { clientName: 'Active project', contractors: [provider] } };
+  const archived = { id: 'past', inputs: { clientName: 'Past project', status: 'archived', community: 'West Park',
+    contacts: [{ crmId: 'contact' }], contractors: [{ ...provider, date: '2026-04-15' }] } };
+  const unrelated = { id: 'other', inputs: { contractors: [{ company: 'North Park', contacts: [] }] } };
+  const projects = [active, archived, unrelated];
+  assert.deepEqual(projectContactLinks(active.inputs), provider.contacts);
+  const counts = linkedCounts(projects, contacts);
+  assert.equal(counts.get('contact'), 2);
+  assert.equal(counts.has('rep'), false);
+  assert.deepEqual(projectsUsingContact(projects, 'contact'), [active, archived]);
+  assert.deepEqual(projectsUsingContact(projects, 'rep'), []);
+  assert.deepEqual(directoryRows(contacts, counts, { ...cleanView, view: 'linked' }).map(c => c.id).sort(), ['contact', 'office']);
+  const history = contactHistory(contact, projects, contacts, []);
+  assert.deepEqual(history.active.map(row => row.project.id), ['active']);
+  assert.deepEqual(history.archived.map(row => row.projectId), ['past']);
+  assert.deepEqual(history.roles.get('active'), ['North Park · Moving · Sales rep', 'North Park · Moving · Driver']);
+  assert.match(history.roles.get('past')[1], /Driver · Apr 15, 2026/);
+});
+
+test('linking a contractor does not add them to client outreach or to the family list', () => {
+  const provider = { company: 'North Park', service: 'Crating', contacts: [{ role: 'Owner', crmId: 'contact' }] };
+  const project = { id: 'past', inputs: { status: 'archived', contractors: [provider], contacts: [{ crmId: 'rep' }] } };
+  const crm = [rep, { ...contact, contactType: 'Daughter' }];
+  assert.deepEqual(outreachRecipients(project, crm, new Set()).map(row => row.details.name), [rep.name]);
+  const result = contactHistory(contact, [project], crm, []);
+  assert.deepEqual(result.archived[0].contacts, []);
+  project.inputs.contractors = [];
+  assert.deepEqual(projectsUsingContact([project], contact.id), []);
+  assert.equal(linkedCounts([project], crm).has(contact.id), false);
+  assert.deepEqual(contactHistory(contact, [project], crm, []).archived, []);
 });

@@ -1,3 +1,7 @@
+import { MoveCommunity } from '../components/MoveCommunity';
+import { projectCommunity } from '../lib/communities';
+import { ProjectLogistics, ContractorShortcuts } from '../components/ProjectLogistics';
+import { MoveRoute } from '../components/MoveStops';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { format, isValid } from 'date-fns';
 import { can, canOpenTab } from '../lib/access';
@@ -28,24 +32,6 @@ function Icon({ name }: { name: keyof typeof icons }) {
 
 const longDate = (date: string) => format(parseDate(date), 'EEE, MMM d, yyyy');
 function dayNow() { return toISODate(new Date()); }
-
-function Stop({ label, address, community, room }: { label: string; address?: string; community?: string; room?: string }) {
-  const location = address?.trim();
-  return (
-    <div className="flex gap-3 items-center px-4 py-3">
-      <div className="min-w-0 flex-1">
-        <h3 className="font-semibold text-xs text-teal-700">{label}</h3>
-        {community?.trim() && <p className="font-semibold mt-0.5 break-words">{community}</p>}
-        {room?.trim() && <p className="inline-block mt-1 rounded-md text-teal-900 bg-teal-50 px-2 py-1 font-semibold text-sm break-all">Room {room}</p>}
-        <p className="text-sm text-ios-gray-600 mt-1 break-words">{location || 'Address unavailable'}</p>
-      </div>
-      {location && <a className={action} aria-label={'Directions to ' + label.toLowerCase()}
-        href={'https://maps.apple.com/?dirflg=d&daddr=' + encodeURIComponent(location)} target="_blank" rel="noreferrer">
-        <Icon name="map" />Maps
-      </a>}
-    </div>
-  );
-}
 
 function Crew({ visit, manager }: { visit: MoveVisit; manager: boolean }) {
   const { state } = useApp();
@@ -90,7 +76,8 @@ function Crew({ visit, manager }: { visit: MoveVisit; manager: boolean }) {
 
 function Contacts({ project }: { project: Project }) {
   const { state } = useApp();
-  const contacts = moveContacts(project, state.crmContacts);
+  const contacts = moveContacts(project, state.crmContacts, state.communityGroups);
+  if (!contacts.length && projectCommunity(project.inputs, state.crmContacts)) return null;
   return (
     <section className={panel}>
       <h2 className={heading + ' p-4'}>Project contacts</h2>
@@ -192,10 +179,12 @@ function MoveBrief({ visit, open }: { visit: MoveVisit; open: (tab: TabName) => 
               </span>
               {editable && tasks?.sectionId && <button className={action + ' border border-teal-100'} onClick={() => setReport(true)}><Icon name="flag" />Log issue</button>}
             </div>
+            {manager && <MoveCommunity project={project} />}
+            {manager && <ContractorShortcuts project={project} date={date} open={() => show('contacts')} />}
             <div className="grid gap-3 lg:grid-cols-2 items-start">
               <section aria-label="Move locations" className={panel + ' divide-y divide-ios-gray-200'}>
-                {inputs.moveType !== 'Inbound' && <Stop label="Origin" address={inputs.originAddress} />}
-                <Stop label="Destination" address={inputs.destinationAddress} community={inputs.community} room={inputs.roomNumber} />
+                <MoveRoute project={project} date={date} manager={manager} />
+                {manager && <ProjectLogistics project={project} date={date} mode="route" />}
               </section>
               <Crew visit={visit} manager={manager} />
             </div>
@@ -215,7 +204,11 @@ function MoveBrief({ visit, open }: { visit: MoveVisit; open: (tab: TabName) => 
             <button className={action + ' w-full'} onClick={() => open('schedule')}>Open schedule<Icon name="next" /></button>
           </>
         )}
-        {manager && view === 'contacts' && <Contacts project={project} />}
+        {manager && view === 'contacts' && <>
+          <ProjectLogistics project={project} date={date} mode="contacts" />
+          <MoveCommunity project={project} />
+          <Contacts project={project} />
+        </>}
         {tasks && view === 'tasks' && (
           <>
             <div className="flex items-center justify-between gap-2">

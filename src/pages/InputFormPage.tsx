@@ -1,3 +1,4 @@
+import { ProjectLogistics } from '../components/ProjectLogistics';
 import React, { useState, useEffect } from 'react';
 import { mergeInputDraft, planningInputsChanged } from '../lib/scheduleTransactions';
 import { validateScheduleInputs } from '../lib/scheduleValidation';
@@ -8,6 +9,7 @@ import { FormField } from '../components/FormField';
 import { ProjectContacts } from '../components/ProjectContacts';
 import { SelectField } from '../components/SelectField';
 import { BUDGET_GROUPS, totalBudgetedHours } from '../lib/budgets';
+import { communityMembers, communityName, communityRecords, projectCommunity } from '../lib/communities';
 import { communityAddress, communityRoster } from '../lib/contacts';
 import { lotPrepAllowance } from '../lib/scheduling';
 import { FloatingSaveButton, FloatingSaveSpacer } from '../components/FloatingSaveButton';
@@ -230,13 +232,23 @@ export function InputFormPage() {
    * one community's for another's loses nothing — an edit to a linked contact
    * writes through to the CRM, not onto the project.
    */
-  function selectCommunity(next: string) {
+  const communities = communityRecords(state.crmContacts);
+  const selectedOffice = projectCommunity(inputs, state.crmContacts);
+  function members(office: typeof selectedOffice, fallback: string) {
+    return office ? communityMembers(office, state.crmContacts, state.communityGroups.find(g => g.id === office.id))
+      .map(m => m.contact) : communityRoster(state.crmContacts, fallback);
+  }
+  function selectCommunity(id: string) {
+    const office = communities.find(c => c.id === id);
+    if (!office) return;
+    const next = communityName(office);
     setInputs((prev) => {
       if (!prev) return prev;
       const previous = prev.community;
-      const oldRoster = communityRoster(state.crmContacts, previous);
+      const oldOffice = projectCommunity(prev, state.crmContacts);
+      const oldRoster = members(oldOffice, previous);
       const oldIds = new Set(oldRoster.map((c) => c.id));
-      const newRoster = communityRoster(state.crmContacts, next);
+      const newRoster = members(office, next);
 
       const kept = (prev.contacts ?? []).filter((row) => !(row.crmId && oldIds.has(row.crmId)));
       const alreadyLinked = new Set(kept.map((row) => row.crmId).filter(Boolean));
@@ -245,14 +257,14 @@ export function InputFormPage() {
         .map((c) => ({ id: crypto.randomUUID(), crmId: c.id }));
 
       const current = (prev.destinationAddress ?? '').trim();
-      const inherited = communityAddress(state.crmContacts, previous);
-      const incoming = communityAddress(state.crmContacts, next);
+      const inherited = oldOffice?.address?.trim() || communityAddress(oldRoster, previous);
+      const incoming = office.address?.trim() || communityAddress(newRoster, next);
       const destinationAddress =
         !current || current === inherited ? incoming || current : current;
 
       return {
         ...prev,
-        community: next,
+        community: next, communityId: office.id,
         destinationAddress,
         contacts: [...kept, ...added],
       };
@@ -261,23 +273,16 @@ export function InputFormPage() {
   }
 
   /** What the pick brought in, so the form can say so rather than just changing. */
-  const communityImport = (() => {
-    const roster = communityRoster(state.crmContacts, inputs.community);
-    return { people: roster.length, address: communityAddress(state.crmContacts, inputs.community) };
-  })();
-
-  const communityOptions = (() => {
-    const names = state.crmContacts
-      .filter((c) => (c.contactType || '').toLowerCase().startsWith('community'))
-      .map((c) => (c.company || c.name).trim())
-      .filter(Boolean);
-    const unique = [...new Set(names)].sort((a, b) =>
-      a.localeCompare(b, undefined, { sensitivity: 'base' })
-    );
-    return inputs.community && !unique.includes(inputs.community)
-      ? [inputs.community, ...unique]
-      : unique;
-  })();
+  const selectedRoster = members(selectedOffice, inputs.community);
+  const communityImport = {
+    people: selectedRoster.length, address: selectedOffice?.address?.trim() || communityAddress(selectedRoster, inputs.community),
+  };
+  const communityOptions = communities.map(c => {
+    const name = communityName(c);
+    const duplicate = communities.some(other => other.id !== c.id && communityName(other).toLowerCase() === name.toLowerCase());
+    return { value: c.id, label: duplicate ? [name, c.address || c.name || c.workPhone].filter(Boolean).join(' · ') : name };
+  });
+  if (!selectedOffice && inputs.community) communityOptions.unshift({ value: 'unlinked', label: inputs.community });
 
   const pmCandidates = (() => {
     const qualified = state.teamMembers.filter((m) =>
@@ -502,19 +507,9 @@ export function InputFormPage() {
         </button>
       )}
 
-      {/* Form */}
-      {/*
-        A disabled fieldset turns off every control inside it, which is what the
-        lock has to mean if it is set automatically. It has to be the scroll
-        container itself: with display:contents Chromium keeps the attribute but
-        stops disabling the descendants, so the lock would look applied and
-        change nothing. min-w-0 undoes the fieldset's min-content default, which
-        otherwise refuses to shrink inside the flex column.
-      */}
-      <fieldset
-        disabled={isLocked}
-        className={`flex-1 overflow-y-auto min-w-0 px-4 pb-8 ${isLocked ? 'opacity-60' : ''}`}
-      >
+      {/* Operational updates do not unlock inputs or regenerate the schedule. */}
+      <div className="flex-1 overflow-y-auto min-w-0 px-4 pb-8">
+      <fieldset disabled={isLocked} className={'min-w-0 ' + (isLocked ? 'opacity-60' : '')}>
         {/* Section: Client Info */}
         <SectionHeader
           title="Client Info"
@@ -545,7 +540,7 @@ export function InputFormPage() {
           </FormField>
           <FormField label="Community" required={!isArchived} hint="Managed in the CRM as Community contacts">
             <SelectField
-              value={inputs.community}
+              value={selectedOffice?.id ?? (inputs.community ? 'unlinked' : '')}
               onChange={selectCommunity}
               options={communityOptions}
               placeholder="Select community…"
@@ -632,6 +627,11 @@ export function InputFormPage() {
           </FormField>
         </Card>
 
+      </fieldset>
+      <div className="mt-4">
+        <ProjectLogistics key={activeProject.id} project={activeProject} />
+      </div>
+      <fieldset disabled={isLocked} className={'min-w-0 ' + (isLocked ? 'opacity-60' : '')}>
         {/* Section: Dates */}
         <SectionHeader
           title="Dates"
@@ -986,7 +986,7 @@ export function InputFormPage() {
         {!saved && !isLocked && <FloatingSaveSpacer />}
       </fieldset>
 
-      {/* Outside the fieldset: unlocking is the one control a lock must not disable. */}
+      </div>
       {!saved && !isLocked && isFormComplete && (
         <FloatingSaveButton onSave={handleSaveAndGenerate} label={detailsOnly ? 'Save details' : 'Save & draft schedule'} />
       )}

@@ -219,6 +219,7 @@ export interface ProjectInputs {
   clientName: string;
   projectName: string;
   community: string;
+  communityId?: string;
   roomNumber?: string;
   /** A historical entry created without a separate move plan. */
   fromCompletedHistory?: boolean;
@@ -234,6 +235,9 @@ export interface ProjectInputs {
    *  not entries from a list. */
   originAddress?: string;
   destinationAddress?: string;
+  /** Shared logistics can change independently of a locked shift plan. */
+  contractors?: ProjectContractor[];
+  extraStops?: MoveStop[];
   moveType: MoveType;
   status: ProjectStatus;
   // Dates
@@ -424,6 +428,14 @@ export interface AutomationSettings {
   custom: ReminderRule[];
 }
 
+export interface CommunityGroup {
+  /** The id of the CRM community, independent of its display name. */
+  id: string;
+  coordinatorId?: string;
+  members: { contactId: string; role: string }[];
+  excludedIds: string[];
+}
+
 export interface CrmContact extends ContactDetails {
   id: string;
   createdAt: string;
@@ -464,6 +476,36 @@ export interface ProjectContact {
   id: string;
   crmId: string | null;
   details?: ContactDetails;
+}
+
+export interface ContractorContact extends ProjectContact {
+  role: string;
+  primary?: boolean;
+}
+
+export interface ProjectContractor {
+  id: string;
+  company: string;
+  service: string;
+  /** Omit to cover every move day, including after a schedule change. */
+  date?: string;
+  time?: string;
+  notes?: string;
+  contacts: ContractorContact[];
+}
+
+export interface MoveStop {
+  id: string;
+  name: string;
+  kind: string;
+  address: string;
+  unit?: string;
+  contactName?: string;
+  phone?: string;
+  time?: string;
+  notes?: string;
+  date?: string;
+  position: 'before' | 'between' | 'after';
 }
 
 // ─── Project ──────────────────────────────────────────────────────────────────
@@ -710,6 +752,7 @@ export interface AppState {
   crmContactId?: string;
   moveDayDate?: string;
   staffingDate?: string;
+  communityGroups: CommunityGroup[];
   crmRelationships: CrmRelationship[];
   automationRecords: AutomationRecord[];
   automationSettings: AutomationSettings;

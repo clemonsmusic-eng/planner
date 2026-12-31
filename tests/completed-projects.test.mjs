@@ -153,3 +153,10 @@ test('only admins can open Team', () => {
     assert.equal(canOpenPage(level, 'team'), level === 'admin');
   }
 });
+
+test('a completed project keeps the selected community even when two offices share a name', () => {
+  const book = [...crm, {...crm[1],id:'other'}];
+  const rows = completedMoves([], [project('reference',{communityId:'other'}), project('ambiguous')], book);
+  assert.equal(rows[0].crmId,'other');
+  assert.equal(rows[1].crmId,undefined);
+});

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 const mocks = {
   '../supabase': 'export const supabase = db',
-  '../storage': 'export const observeSaves = fn => env.save = fn, loadProjects = () => env.local',
+  '../storage': 'export const observeSaves = fn => env.save = fn, loadProjects = () => env.local, loadCrmContacts = () => []',
   '../fileStore': 'export const sweepFiles = async () => ({ outstanding: 0 }), countOutstanding = () => 0',
   './entities': `
     const project = { key:'projects', label:'Projects', table:'projects', version:true,

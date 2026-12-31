@@ -1,9 +1,10 @@
 import { isValid, parseISO } from 'date-fns';
 import { buildChecklistView, EMPTY_ITEM_STATE, normalizeChecklist } from './checklist';
 import { resolveContact } from './contacts';
+import { projectCommunity, communityMembers } from './communities';
 import { shiftTimeRange } from './dateUtils';
 import { defaultStartFor, startTimeLookup } from './shiftStartTimes';
-import type { ChecklistTemplateSection, CrmContact, Project, ProjectChecklist, ScheduleEntry, ShiftTimeSettings } from '../types';
+import type { ChecklistTemplateSection, CommunityGroup, CrmContact, Project, ProjectChecklist, ScheduleEntry, ShiftTimeSettings } from '../types';
 
 export const projectLabel = (p: Project) => p.inputs.clientName?.trim() || p.inputs.projectName?.trim() || 'Untitled project';
 const isMove = (e: ScheduleEntry) => e.phaseId === 'phase-5-1' || e.phaseId === 'phase-5-2';
@@ -62,8 +63,14 @@ export function preferredVisit(moves: MoveVisit[], projectId: string | null, tod
 }
 
 /** Resolve only intentionally linked project contacts, never the full community directory. */
-export function moveContacts(project: Project, crm: CrmContact[]) {
+export function moveContacts(project: Project, crm: CrmContact[], groups: CommunityGroup[] = []) {
+  // The community panel already shows the office and its current members.
+  // Keep project-only contacts even when they have a similar name.
+  const office = projectCommunity(project.inputs, crm);
+  const displayed = new Set(office ? communityMembers(office, crm, groups.find(g => g.id === office.id))
+    .map(m => m.contact.id) : []);
   return (project.inputs.contacts ?? []).flatMap(row => {
+    if (row.crmId && displayed.has(row.crmId)) return [];
     const { details, missing } = resolveContact(row, crm);
     if (missing) return [];
     const numbers = new Map<string, { label: string; number: string; href: string }>();

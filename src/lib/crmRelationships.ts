@@ -1,6 +1,7 @@
 import { addDays, format, isValid, parseISO } from 'date-fns';
 import type { CrmActivity, CrmContact, CrmRelationship, Project } from '../types';
 import { matchKeys } from './contactsIo';
+import { projectContactLinks } from './contacts';
 import { toISODate } from './dateUtils';
 import { completedMoves, sortMoves, type CompletedClient } from './completedProjects';
 
@@ -80,19 +81,27 @@ export function contactMetrics(contacts: CrmContact[], relationships: CrmRelatio
 const normalized = (v?: string) => v?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
 export function relatedProjects(contact: CrmContact, projects: Project[]) {
   const community = normalized(contact.contactType) === 'community' ? normalized(contact.company || contact.name) : '';
-  return projects.filter(p => p.inputs.contacts?.some(row => row.crmId === contact.id) ||
-    (community && normalized(p.inputs.community) === community));
+  return projects.filter(p => projectContactLinks(p.inputs).some(row => row.crmId === contact.id) ||
+    (community && (p.inputs.communityId ? p.inputs.communityId === contact.id : normalized(p.inputs.community) === community)));
+}
+
+/** Show the project-specific assignment, which can differ from a person's usual job. */
+function contractorRoles(project: Project, crmId: string) {
+  const roles = (project.inputs.contractors ?? []).flatMap(provider =>
+    (provider.contacts ?? []).filter(c => c.crmId === crmId).map(c =>
+      [provider.company, provider.service, c.role, provider.date && dayLabel(provider.date)].filter(Boolean).join(' · ')));
+  return [...new Set(roles.filter(Boolean))];
 }
 
 /** Use the completed directory's move dates, including repeat moves, before a planning target. */
 export function contactHistory(contact: CrmContact, projects: Project[], crm: CrmContact[], history: CompletedClient[]) {
   const linked = relatedProjects(contact, projects);
-  const ids = new Set(linked.map(p => p.id));
+  const roles = new Map(linked.map(p => [p.id, contractorRoles(p, contact.id)]));
   const archived = sortMoves(completedMoves(history, projects, crm).filter(m =>
-    m.crmId === contact.id || (m.projectId && ids.has(m.projectId))), 'date', true);
+    m.crmId === contact.id || (m.projectId && roles.has(m.projectId))), 'date', true);
   const active = linked.filter(p => p.inputs.status !== 'archived').map(project => {
     const dates = project.schedule?.days.filter(d => d.entries.some(e => /^phase-5-[12]$/.test(e.phaseId))).map(d => d.date);
     return { project, dates: dates?.length ? [...new Set(dates)].sort() : [] };
   });
-  return { active, archived };
+  return { active, archived, roles };
 }

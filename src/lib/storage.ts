@@ -1,7 +1,7 @@
 import { plannerStorage } from './durableStorage';
 import { DEFAULT_PASSCODES, type AccessLevel, type Passcodes } from './access';
 import { normalizeSettings } from './automationSettings';
-import type { AutomationSettings, AutomationRecord, CrmRelationship, CrmContact, Project, TeamMember, PhaseTemplate, ListCategory, RoleType, MemberPhaseRole, AuctionAppSettings, ChecklistTemplateSection, SupplyItem, ShiftTimeSettings, ServiceCategory } from '../types';
+import type { CommunityGroup, AutomationSettings, AutomationRecord, CrmRelationship, CrmContact, Project, TeamMember, PhaseTemplate, ListCategory, RoleType, MemberPhaseRole, AuctionAppSettings, ChecklistTemplateSection, SupplyItem, ShiftTimeSettings, ServiceCategory } from '../types';
 import {
   DEFAULT_TEAM_MEMBERS,
   COMMUNITIES as DEFAULT_COMMUNITIES,
@@ -649,6 +649,15 @@ function readWorkflowRows<T extends {id:string}>(key: string): T[] {
     const rows = JSON.parse(plannerStorage.getItem(key) ?? '[]');
     return Array.isArray(rows) ? rows.filter(r => typeof r?.id === 'string') : [];
   } catch { return []; }
+}
+const COMMUNITY_GROUPS = 'st-planner-community-groups';
+export const loadCommunityGroups = () => readWorkflowRows<CommunityGroup>(COMMUNITY_GROUPS);
+export function saveCommunityGroupsLocal(rows: CommunityGroup[]) {
+  plannerStorage.setItem(COMMUNITY_GROUPS, JSON.stringify(rows));
+}
+export function saveCommunityGroups(rows: CommunityGroup[]) {
+  saveCommunityGroupsLocal(rows);
+  observer?.('appSettings', rows);
 }
 const CRM_HISTORY = 'st-planner-crm-history';
 const ACTIONS = 'st-planner-automation-actions';

@@ -84,3 +84,14 @@ test('Move day issues remain on the reported day and do not change unrelated tas
   assert.equal(moveTasks(p,template,today).total,1);
   assert.equal(moveTasks(p,template,later).total,2);
 });
+
+test('the Move Day project list skips contacts already shown in the community section', () => {
+  const p = fixture('A');
+  p.inputs.communityId = 'office';
+  p.inputs.contacts = [{id:'1',crmId:'office'}, {id:'2',crmId:'rep'}, {id:'3',details:{name:'Casey'}}, {id:'4',crmId:'sibling'}];
+  const crm = [{id:'office',company:'Lake House',contactType:'Community'}, {id:'rep',name:'Casey'}, {id:'sibling',name:'Riley'}];
+  const groups = [{id:'office', members:[{contactId:'rep',role:'Coordinator'}], excludedIds:[], coordinatorId:'rep'}];
+  assert.deepEqual(moveContacts(p,crm,groups).map(c=>c.id), ['3','4']);
+  assert.deepEqual(moveContacts(p,crm).map(c=>c.id), ['2','3','4']);
+  assert.equal(p.inputs.contacts.length,4);
+});

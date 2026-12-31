@@ -1,6 +1,7 @@
 import type { ContactDetails, CrmContact, Project } from '../types';
 
 import { followUpTiming, relatedProjects, type ContactMetrics } from './crmRelationships';
+import { projectContactLinks } from './contacts';
 import { toISODate } from './dateUtils';
 
 export const columns = [
@@ -47,7 +48,7 @@ export const cleanView: DirectoryOptions = { query: '', view: 'all', type: '', s
 export function linkedCounts(projects: Project[], contacts: CrmContact[] = []) {
   const counts = new Map<string, number>();
   for (const { inputs } of projects) {
-    const ids = new Set(inputs.contacts?.map((row) => row.crmId));
+    const ids = new Set(projectContactLinks(inputs).map((row) => row.crmId));
     for (const id of ids) if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   // Include community-only project links as in the contact profile, counting a direct link only once.
