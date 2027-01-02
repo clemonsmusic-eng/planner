@@ -158,15 +158,15 @@ export function TemporaryAvailability({member,onChange}: Props) {
       <button type="button" onClick={() => setEdit({original:o,remove:true})} className="min-h-11 text-red-700 font-semibold">Remove</button>
     </div>
   </div>;
-  return <section className="space-y-2" aria-label="Temporary availability">
-    <h4 className="text-xs font-semibold text-ios-gray-600 uppercase tracking-wide">Temporary availability</h4>
-    <p className="text-sm text-ios-gray-600">Change one day or a date range. Regular hours resume automatically.</p>
+  return <section className="space-y-2 min-w-0" aria-label="Temporary availability">
+    <h4 className="font-semibold">Temporary availability</h4>
+    <p className="text-sm text-ios-gray-600">Set hours for a day or date range. Regular hours resume automatically.</p>
     {changes.filter(o => o.endDate >= today).map(row)}
     {past.length > 0 && <details className="space-y-2">
       <summary className="text-sm text-ios-gray-600 cursor-pointer py-2">Past changes ({past.length})</summary>
       {past.reverse().map(row)}
     </details>}
-    <button type="button" className="min-h-11 rounded-xl bg-teal-50 text-teal-800 font-semibold text-sm px-3 border border-teal-200 w-full"
+    <button type="button" className="min-h-11 rounded-xl bg-teal-50 text-teal-800 font-semibold text-sm px-3 border border-teal-200 w-full hover:bg-teal-100"
       onClick={() => setEdit({})}>Add temporary availability</button>
     {edit && <AvailabilityEditor member={member} onChange={onChange} edit={edit} close={() => setEdit(undefined)} />}
   </section>;

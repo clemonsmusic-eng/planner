@@ -1,7 +1,7 @@
 import type { AvailabilitySlot, TeamMember, PhaseTemplate, RoleType, MemberPhaseRoles, ListCategory } from '../types';
 
 // Default phase roles for a standard specialist
-const SPECIALIST_PHASES: MemberPhaseRoles = {
+export const SPECIALIST_PHASES: MemberPhaseRoles = {
   'phase-1': ['Specialist'], 'phase-2': ['Specialist'], 'phase-3': ['Specialist'],
   'phase-4-1': ['Specialist'], 'phase-4-2': ['Specialist'],
   'phase-5-1': ['Specialist'], 'phase-5-2': ['Specialist'],

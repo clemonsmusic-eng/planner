@@ -1,12 +1,7 @@
-import React, { useEffect, useLayoutEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { ToolShortcut } from '../components/ToolShortcut';
-import { AUTOMATIONS, WEEKLY_STAFFING } from '../components/navDestinations';
-import { TemporaryAvailability } from '../components/TemporaryAvailability';
-import { TeamSyncStatus } from '../components/TeamSyncStatus';
-import { useAuth } from '../store/AuthContext';
-import { openTeamDraft, sameRoster } from '../lib/teamDraft';
+import { AUTOMATIONS } from '../components/navDestinations';
 import { useApp, useUnsavedChanges } from '../store/AppContext';
-import { ALL_ROLES, AVAILABILITY_SLOTS, PHASE_TEMPLATES, getRoleQualifiers } from '../lib/data';
 import {
   SETTINGS_GROUPS, SUB_LABELS, resolveOrder,
   type SettingsGroup as SettingsGroupDef, type SettingsGroupKey, type SettingsOrder,
@@ -19,24 +14,8 @@ import { AccountsPanel } from '../components/AccountsPanel';
 import { SyncPanel } from '../components/SyncPanel';
 import type { ServiceCategory } from '../types';
 import { FloatingSaveButton, FloatingSaveSpacer } from '../components/FloatingSaveButton';
-import type { AvailabilitySlot, PhaseId, MemberPhaseRole, MemberPhaseRoles, RoleType, TeamMember, TeamMemberAvailability, PhaseTemplate, ListCategory, ExperienceLevel, AuctionAppSettings, TimeOffRequest, ChecklistTemplateSection, ChecklistTemplateItem, ChecklistAnchor, ChecklistOwner } from '../types';
-import { formatDateLabel, shiftTimeRange, toISODate } from '../lib/dateUtils';
+import type { PhaseTemplate, ListCategory, ExperienceLevel, AuctionAppSettings, ChecklistTemplateSection, ChecklistTemplateItem, ChecklistAnchor, ChecklistOwner } from '../types';
 import { ANCHOR_LABELS, CHECKLIST_OWNERS, DEFAULT_CHECKLIST_TEMPLATE } from '../lib/checklistData';
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-const DAYS: (keyof TeamMemberAvailability)[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-const DAY_NAMES: Record<keyof TeamMemberAvailability, string> = {
-  Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday',
-  Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday',
-};
-
-const AVAILABILITY_LABELS: Record<AvailabilitySlot, string> = {
-  'Full Day': 'Full Day', AM: 'Morning', PM: 'Afternoon', Unavailable: 'Unavailable',
-};
-
-// ─── Accordion Section ────────────────────────────────────────────────────────
 
 /** A top-level Settings group, holding its submenus. */
 function SettingsGroupCard({
@@ -128,530 +107,6 @@ function AccordionSection({
       {open && (
         <div className="border-t border-ios-gray-100">
           {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Member Card ──────────────────────────────────────────────────────────────
-
-interface MemberCardProps {
-  member: TeamMember;
-  onChange: (updated: TeamMember) => void;
-  onDelete: () => void;
-  dragHandle?: React.ReactNode;
-}
-
-function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps) {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <div className="bg-ios-gray-50 rounded-xl border border-ios-gray-200 overflow-hidden">
-      <div className="flex items-stretch">
-        {dragHandle}
-        <button
-          aria-expanded={expanded}
-          onClick={() => setExpanded((e) => !e)}
-          className="min-w-0 flex-1 flex items-center justify-between pr-4 py-3 min-h-[52px]"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                member.isPriority ? 'bg-teal-500' : 'bg-ios-gray-300'
-              }`}
-            />
-            <span className="font-semibold text-teal-900 truncate">{member.name}</span>
-          </div>
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-            className={`w-5 h-5 text-ios-gray-400 flex-shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
-          >
-            <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-          </svg>
-        </button>
-      </div>
-
-      {expanded && (
-        <div className="px-4 pb-4 space-y-4 border-t border-ios-gray-100">
-          {/* Name + Priority */}
-          <div className="flex flex-col sm:flex-row gap-2 pt-3">
-            <input
-              aria-label="Team member name"
-              value={member.name}
-              onChange={(e) => onChange({ ...member, name: e.target.value })}
-              className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-ios-gray-300 px-3 py-2 text-base font-semibold text-teal-900 bg-white"
-              placeholder="Name"
-            />
-            <button
-              aria-pressed={member.isPriority}
-              aria-label={`${member.name} priority scheduling`}
-              onClick={() => onChange({ ...member, isPriority: !member.isPriority })}
-              className={`px-3 py-2 rounded-xl text-sm font-semibold min-h-[44px] whitespace-nowrap transition-colors ${
-                member.isPriority
-                  ? 'bg-teal-100 text-teal-700 border border-teal-200'
-                  : 'bg-ios-gray-100 text-ios-gray-600 border border-ios-gray-200'
-              }`}
-            >
-              {member.isPriority ? '● Priority' : '○ Standard'}
-            </button>
-          </div>
-
-          {/* Hour range */}
-          <div>
-            <p className="text-xs font-semibold text-ios-gray-600 uppercase tracking-wide mb-2">
-              Weekly Hours
-            </p>
-            <div className="flex gap-3">
-              <div className="flex-1 min-w-0">
-                <span className="text-xs text-ios-gray-500 mb-1 block">Min</span>
-                <input
-                  aria-label={`${member.name} minimum weekly hours`}
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={member.minHoursPerWeek ?? 0}
-                  onChange={(e) =>
-                    onChange({ ...member, minHoursPerWeek: parseInt(e.target.value) || 0 })
-                  }
-                  className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 px-3 py-2 text-base text-center bg-white"
-                />
-              </div>
-              <div className="flex items-end pb-2 text-ios-gray-400 font-light">—</div>
-              <div className="flex-1 min-w-0">
-                <span className="text-xs text-ios-gray-500 mb-1 block">Max</span>
-                <input
-                  aria-label={`${member.name} maximum weekly hours`}
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={member.maxHoursPerWeek}
-                  onChange={(e) =>
-                    onChange({ ...member, maxHoursPerWeek: parseInt(e.target.value) || 0 })
-                  }
-                  className="w-full min-h-[44px] rounded-xl border border-ios-gray-300 px-3 py-2 text-base text-center bg-white"
-                />
-              </div>
-            </div>
-          </div>
-
-          <fieldset>
-            <legend className="text-xs font-semibold text-ios-gray-600 uppercase tracking-wide mb-2">
-              Regular weekly availability
-            </legend>
-            <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-x-5 gap-y-2">
-              {DAYS.map((day) => (
-                <label key={day} className="flex flex-wrap gap-1 items-center justify-between text-sm text-teal-900">
-                  {DAY_NAMES[day]}
-                  <select
-                    aria-label={`${member.name} ${DAY_NAMES[day]} availability`}
-                    value={member.availability[day]}
-                    onChange={(e) => onChange({
-                      ...member,
-                      availability: { ...member.availability, [day]: e.target.value as AvailabilitySlot },
-                    })}
-                    className="w-[134px] max-w-full min-h-[44px] rounded-lg border border-ios-gray-300 px-2 bg-white text-base font-medium"
-                  >
-                    {AVAILABILITY_SLOTS.map((slot) => (
-                      <option key={slot} value={slot}>{AVAILABILITY_LABELS[slot]}</option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          <TemporaryAvailability member={member} onChange={onChange} />
-
-          {/* Time Off */}
-          <TimeOffSection member={member} onChange={onChange} />
-
-          {/* Delete */}
-          <button
-            onClick={onDelete}
-            className="w-full py-2.5 rounded-xl border border-red-200 text-red-600 text-sm font-semibold min-h-[44px]"
-          >
-            Remove {member.name}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Time Off Section ─────────────────────────────────────────────────────────
-
-function TimeOffSection({
-  member,
-  onChange,
-}: {
-  member: TeamMember;
-  onChange: (updated: TeamMember) => void;
-}) {
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [note, setNote] = useState('');
-  const [adding, setAdding] = useState(false);
-
-  const periods = member.timeOff ?? [];
-  const today = toISODate(new Date());
-
-  function addPeriod() {
-    if (!startDate || !endDate || endDate < startDate) return;
-    const newPeriod: TimeOffRequest = {
-      id: `to-${Date.now()}`,
-      startDate,
-      endDate,
-      note: note.trim() || undefined,
-    };
-    onChange({ ...member, timeOff: [...periods, newPeriod] });
-    setStartDate('');
-    setEndDate('');
-    setNote('');
-    setAdding(false);
-  }
-
-  function removePeriod(id: string) {
-    onChange({ ...member, timeOff: periods.filter((t) => t.id !== id) });
-  }
-
-  const upcoming = periods.filter((t) => t.endDate >= today).sort((a, b) => a.startDate.localeCompare(b.startDate));
-  const past = periods.filter((t) => t.endDate < today).sort((a, b) => b.startDate.localeCompare(a.startDate));
-
-  return (
-    <div>
-      <p className="text-xs font-semibold text-ios-gray-600 uppercase tracking-wide mb-2">Time Off</p>
-
-      {/* Upcoming / active periods */}
-      {upcoming.length > 0 && (
-        <div className="space-y-1 mb-2">
-          {upcoming.map((t) => {
-            const isActive = today >= t.startDate && today <= t.endDate;
-            return (
-              <div key={t.id} className={`flex items-start justify-between gap-2 rounded-xl px-3 py-2 border ${isActive ? 'bg-amber-50 border-amber-200' : 'bg-white border-ios-gray-200'}`}>
-                <div className="min-w-0">
-                  <p className={`text-sm font-semibold ${isActive ? 'text-amber-800' : 'text-teal-900'}`}>
-                    {isActive && <span className="text-[10px] font-bold text-amber-600 uppercase tracking-wide mr-1.5">Active · </span>}
-                    {formatDateLabel(t.startDate)}
-                    {t.startDate !== t.endDate && ` – ${formatDateLabel(t.endDate)}`}
-                  </p>
-                  {t.note && <p className="text-xs text-ios-gray-500 truncate">{t.note}</p>}
-                </div>
-                <button
-                  onClick={() => removePeriod(t.id)}
-                  className="flex-shrink-0 w-7 h-7 flex items-center justify-center text-ios-gray-400 active:text-red-500 rounded-lg mt-0.5"
-                  aria-label={`Remove ${member.name} time off from ${t.startDate} to ${t.endDate}`}
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-                    <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-                  </svg>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Past periods (collapsed) */}
-      {past.length > 0 && (
-        <details className="mb-2">
-          <summary className="text-xs text-ios-gray-400 cursor-pointer mb-1 select-none">
-            {past.length} past period{past.length !== 1 ? 's' : ''}
-          </summary>
-          <div className="space-y-1 mt-1">
-            {past.map((t) => (
-              <div key={t.id} className="flex items-start justify-between gap-2 rounded-xl px-3 py-2 border border-ios-gray-200 bg-ios-gray-50 opacity-60">
-                <div className="min-w-0">
-                  <p className="text-sm text-ios-gray-600">
-                    {formatDateLabel(t.startDate)}{t.startDate !== t.endDate && ` – ${formatDateLabel(t.endDate)}`}
-                  </p>
-                  {t.note && <p className="text-xs text-ios-gray-400 truncate">{t.note}</p>}
-                </div>
-                <button
-                  onClick={() => removePeriod(t.id)}
-                  aria-label={`Remove ${member.name} time off from ${t.startDate} to ${t.endDate}`}
-                  className="flex-shrink-0 w-7 h-7 flex items-center justify-center text-ios-gray-300 active:text-red-500 rounded-lg mt-0.5"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-                    <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-                  </svg>
-                </button>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-
-      {/* Add form */}
-      {adding ? (
-        <div className="bg-white rounded-xl border border-teal-200 p-3 space-y-2">
-          <div className="grid sm:grid-cols-2 gap-2">
-            <div className="min-w-0">
-              <span className="text-xs font-semibold text-ios-gray-600 block mb-1">From</span>
-              <input
-                aria-label={`${member.name} time off from`}
-                type="date"
-                value={startDate}
-                onChange={(e) => {
-                  setStartDate(e.target.value);
-                  if (!endDate || e.target.value > endDate) setEndDate(e.target.value);
-                }}
-                className="w-full min-h-[40px] rounded-xl border border-ios-gray-300 px-2 py-1.5 text-sm bg-white"
-              />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-semibold text-ios-gray-600 block mb-1">To</span>
-              <input
-                aria-label={`${member.name} time off to`}
-                type="date"
-                value={endDate}
-                min={startDate || undefined}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-ios-gray-300 px-2 py-1.5 text-sm bg-white"
-              />
-            </div>
-          </div>
-          <input
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            aria-label={`${member.name} time off note`}
-            placeholder="Note (optional)"
-            className="w-full min-h-[36px] rounded-xl border border-ios-gray-300 px-3 py-1.5 text-sm bg-white"
-          />
-          <div className="flex gap-2">
-            <button
-              onClick={() => { setAdding(false); setStartDate(''); setEndDate(''); setNote(''); }}
-              className="flex-1 py-2 rounded-xl border border-ios-gray-300 text-sm text-ios-gray-600 font-medium min-h-[36px]"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={addPeriod}
-              disabled={!startDate || !endDate || endDate < startDate}
-              className="flex-1 py-2 rounded-xl bg-teal-600 text-white text-sm font-semibold min-h-[36px] disabled:opacity-40"
-            >
-              Add
-            </button>
-          </div>
-        </div>
-      ) : (
-        <button
-          onClick={() => setAdding(true)}
-          className="w-full py-2.5 border border-dashed border-ios-gray-300 rounded-xl text-xs font-semibold text-ios-gray-500 min-h-[40px] flex items-center justify-center gap-1.5"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-            <path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z" />
-          </svg>
-          Add Time Off
-        </button>
-      )}
-    </div>
-  );
-}
-
-// ─── Draggable Member List ────────────────────────────────────────────────────
-
-type DragState = { memberId: string; fromIdx: number; overIdx: number };
-
-function DraggableMemberList({
-  members,
-  onUpdate,
-  onDelete,
-  onReorder,
-}: {
-  members: TeamMember[];
-  onUpdate: (idx: number, updated: TeamMember) => void;
-  onDelete: (idx: number) => void;
-  onReorder: (reordered: TeamMember[]) => void;
-}) {
-  const [drag, setDrag] = useState<DragState | null>(null);
-  const itemRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
-
-  function computeDisplayed(d: DragState | null): TeamMember[] {
-    if (!d || d.fromIdx === d.overIdx) return members;
-    const arr = [...members];
-    const [item] = arr.splice(d.fromIdx, 1);
-    arr.splice(d.overIdx, 0, item);
-    return arr;
-  }
-
-  function findOverIdx(clientY: number, displayed: TeamMember[]): number {
-    for (let i = 0; i < displayed.length; i++) {
-      const el = itemRefs.current.get(displayed[i].id);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      if (clientY < rect.top + rect.height / 2) return i;
-    }
-    return displayed.length - 1;
-  }
-
-  function handleDragStart(e: React.PointerEvent, memberId: string) {
-    e.preventDefault();
-    e.stopPropagation();
-    const fromIdx = members.findIndex((m) => m.id === memberId);
-    if (fromIdx === -1) return;
-    setDrag({ memberId, fromIdx, overIdx: fromIdx });
-  }
-
-  function handlePointerMove(e: React.PointerEvent) {
-    if (!drag) return;
-    e.preventDefault();
-    const displayed = computeDisplayed(drag);
-    const overIdx = findOverIdx(e.clientY, displayed);
-    if (overIdx !== drag.overIdx) setDrag({ ...drag, overIdx });
-  }
-
-  function handlePointerUp() {
-    if (!drag) return;
-    if (drag.fromIdx !== drag.overIdx) {
-      const arr = [...members];
-      const [item] = arr.splice(drag.fromIdx, 1);
-      arr.splice(drag.overIdx, 0, item);
-      onReorder(arr);
-    }
-    setDrag(null);
-  }
-
-  const displayed = computeDisplayed(drag);
-
-  return (
-    <div
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      className="space-y-2"
-    >
-      {displayed.map((member) => {
-        const originalIdx = members.findIndex((m) => m.id === member.id);
-        const isDragging = drag?.memberId === member.id;
-        return (
-          <div
-            key={member.id}
-            ref={(el) => { itemRefs.current.set(member.id, el); }}
-            className={`transition-opacity duration-100 ${isDragging ? 'opacity-40' : ''}`}
-          >
-            <MemberCard
-              member={member}
-              onChange={(updated) => onUpdate(originalIdx, updated)}
-              onDelete={() => onDelete(originalIdx)}
-              dragHandle={
-                <div
-                  onPointerDown={(e) => handleDragStart(e, member.id)}
-                  className="flex-shrink-0 w-10 flex items-center justify-center self-stretch cursor-grab active:cursor-grabbing select-none"
-                  style={{ touchAction: 'none' }}
-                  aria-label="Drag to reorder"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 text-ios-gray-300">
-                    <path fillRule="evenodd" d="M2 4.75A.75.75 0 012.75 4h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 4.75zm0 10.5a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75a.75.75 0 01-.75-.75zM2 10a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 10z" clipRule="evenodd" />
-                  </svg>
-                </div>
-              }
-            />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ─── Member Phase Roles Card ──────────────────────────────────────────────────
-
-function MemberPhaseRolesCard({
-  member,
-  onChange,
-}: {
-  member: TeamMember;
-  onChange: (updated: TeamMember) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [activePhaseId, setActivePhaseId] = useState<PhaseId | null>(null);
-
-  function toggleRole(phaseId: PhaseId, role: RoleType) {
-    const current = member.phaseRoles[phaseId];
-    const selected = Array.isArray(current) ? current : [];
-    const roles = selected.includes(role) ? selected.filter((r) => r !== role) : [...selected, role];
-    const next: MemberPhaseRole = roles.length ? roles : 'N/A';
-    onChange({ ...member, phaseRoles: { ...member.phaseRoles, [phaseId]: next } });
-  }
-
-  const uniqueRoles = new Set(Object.values(member.phaseRoles).flatMap((r) => Array.isArray(r) ? r : []));
-  const summary = uniqueRoles.size ? [...uniqueRoles].join(', ') : 'No roles assigned';
-
-  return (
-    <div className="bg-ios-gray-50 rounded-xl border border-ios-gray-200 overflow-hidden">
-      <button
-        aria-expanded={expanded}
-        onClick={() => { setExpanded((e) => !e); setActivePhaseId(null); }}
-        className="w-full flex items-center justify-between px-4 py-3 min-h-[52px]"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className={`w-2 h-2 rounded-full flex-shrink-0 ${member.isPriority ? 'bg-teal-500' : 'bg-ios-gray-300'}`} />
-          <div className="min-w-0 text-left break-words">
-            <p className="text-sm font-semibold text-teal-900">{member.name}</p>
-            <p className="text-xs text-ios-gray-600">{summary}</p>
-          </div>
-        </div>
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"
-          className={`w-5 h-5 text-ios-gray-400 flex-shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}>
-          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-        </svg>
-      </button>
-
-      {expanded && (
-        <div className="divide-y divide-ios-gray-200 border-t border-ios-gray-200">
-          {PHASE_TEMPLATES.map((phase) => {
-            const id = phase.id as PhaseId;
-            const current = member.phaseRoles[id];
-            const roles = Array.isArray(current) ? current : [];
-            const isActive = activePhaseId === id;
-            const selection = roles.length ? roles.join(', ') : 'No roles';
-            return (
-              <div key={id} className={isActive ? 'bg-teal-50' : 'bg-white'}>
-                <button
-                  aria-expanded={isActive}
-                  aria-label={`${member.name}, ${phase.name}, ${selection}`}
-                  onClick={() => setActivePhaseId(isActive ? null : id)}
-                  className="w-full flex items-center justify-between gap-2 text-left text-sm min-h-[48px] px-3 py-2 lg:hover:bg-teal-50"
-                >
-                  <span className="grid sm:grid-cols-2 sm:items-center gap-0.5 sm:gap-4 flex-1">
-                    <span className="font-medium text-teal-900">{phase.name}</span>
-                    <span className={roles.length ? 'text-teal-700' : 'text-ios-gray-600'}>{selection}</span>
-                  </span>
-                  <span aria-hidden="true" className="text-teal-700 font-semibold">{isActive ? 'Done' : 'Edit'}</span>
-                </button>
-                {isActive && (
-                  <fieldset className="px-3 pb-3">
-                    <legend className="sr-only">{member.name} {phase.name} roles</legend>
-                    <div className="grid grid-cols-[repeat(auto-fit,minmax(132px,1fr))] gap-2">
-                      {ALL_ROLES.map((role) => (
-                        <label key={role} className={`flex items-center gap-2 px-2 min-h-[44px] text-sm font-medium cursor-pointer rounded-lg border ${roles.includes(role) ? 'bg-teal-100 border-teal-600 text-teal-900' : 'bg-white border-ios-gray-300 text-ios-gray-700'}`}>
-                          <input
-                            type="checkbox"
-                            aria-label={`${member.name} ${phase.name} ${role}`}
-                            checked={roles.includes(role)}
-                            onChange={() => toggleRole(id, role)}
-                            className="w-4 h-4 accent-teal-700"
-                          />
-                          {role}
-                        </label>
-                      ))}
-                    </div>
-                    {roles.length > 0 && (
-                      <button
-                        aria-label={`Clear ${member.name} roles for ${phase.name}`}
-                        onClick={() => onChange({ ...member, phaseRoles: { ...member.phaseRoles, [id]: 'N/A' } })}
-                        className="mt-1 min-h-[44px] text-sm text-teal-800 underline"
-                      >
-                        Clear roles
-                      </button>
-                    )}
-                  </fieldset>
-                )}
-              </div>
-            );
-          })}
         </div>
       )}
     </div>
@@ -1135,21 +590,7 @@ function ChecklistSectionCard({
 
 
 export function SettingsPage() {
-  return <SettingsPanels teamOnly={false} />;
-}
-
-export function TeamPage() {
-  const { session, remote } = useAuth();
-  const owner = remote ? session?.user.id : 'local';
-  return <SettingsPanels key={owner} teamOnly draftOwner={owner} />;
-}
-
-function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwner?: string }) {
   const { state, dispatch } = useApp();
-  const [recovery] = useState(() => draftOwner ? openTeamDraft(draftOwner) : null);
-  const [restored, setRestored] = useState(!!recovery?.draft);
-  const [draftFailed, setDraftFailed] = useState(false);
-  const [members, setMembers] = useState(recovery?.draft?.edited ?? state.teamMembers);
   const [lists, setLists] = useState<ListCategory[]>(state.lists.map(l => ({ ...l, items: [...l.items] })));
   const [phaseTemplates, setPhaseTemplates] = useState<PhaseTemplate[]>(
     state.phaseTemplates.map((t) => ({ ...t }))
@@ -1162,26 +603,9 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
     state.services.map((c) => ({ ...c, services: [...c.services] }))
   );
   const [newServiceCategory, setNewServiceCategory] = useState('');
-  const [isDirty, setIsDirty] = useState(restored);
-  const [openSections, setOpenSections] = useState<Set<string>>(() => new Set(teamOnly ? ['team'] : []));
-  // Skip untouched sections when an admin saves a draft.
-  const baseline = useRef({ members: recovery?.draft?.base ?? members, lists, phaseTemplates, auctionSettings, checklistTemplate, services });
-  useLayoutEffect(() => {
-    if (recovery && isDirty) setDraftFailed(!recovery.write({ base: baseline.current.members, edited: members }));
-  }, [recovery, members, isDirty]);
-  function clearDraft() {
-    recovery?.write(null);
-    setRestored(false);
-    setDraftFailed(false);
-  }
-  // Never write an old roster over a newer copy received while editing.
-  useEffect(() => {
-    if (teamOnly && !isDirty) {
-      baseline.current.members = state.teamMembers;
-      setMembers(state.teamMembers);
-    }
-  }, [teamOnly, isDirty, state.teamMembers]);
-  const rosterChanged = teamOnly && isDirty && !sameRoster(baseline.current.members, state.teamMembers);
+  const [isDirty, setIsDirty] = useState(false);
+  const [openSections, setOpenSections] = useState<Set<string>>(new Set());
+  const baseline = useRef({ lists, phaseTemplates, auctionSettings, checklistTemplate, services });
   const [openGroups, setOpenGroups] = useState<Set<SettingsGroupKey>>(new Set());
   const [subOrder, setSubOrder] = useState<SettingsOrder>(() => loadSettingsOrder());
   const [rearranging, setRearranging] = useState(false);
@@ -1193,7 +617,7 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
    * Reorder submenus by dragging.
    *
    * A drag only moves an entry within its own group — the groups are what give
-   * each panel its meaning, and letting Shift Times land under Employees would
+   * each panel its meaning, and letting Shift Times land under Access would
    * quietly undo that. Listeners go on the window rather than using pointer
    * capture, because reordering detaches the row being dragged and capture dies
    * with it.
@@ -1267,40 +691,6 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
     });
   }
 
-  function updateMember(index: number, updated: TeamMember) {
-    setMembers((prev) => prev.map((m, i) => (i === index ? updated : m)));
-    setIsDirty(true);
-  }
-
-  function deleteMember(index: number) {
-    if (!confirm(`Remove ${members[index].name} from the team? Review any shifts already assigned to them.`)) return;
-    setMembers((prev) => prev.filter((_, i) => i !== index));
-    setIsDirty(true);
-  }
-
-  function addMember() {
-    const newMember: TeamMember = {
-      id: `member-${Date.now()}`,
-      name: 'New Member',
-      phaseRoles: {
-        'phase-1': ['Specialist'], 'phase-2': ['Specialist'], 'phase-3': ['Specialist'],
-        'phase-4-1': ['Specialist'], 'phase-4-2': ['Specialist'],
-        'phase-5-1': ['Specialist'], 'phase-5-2': ['Specialist'],
-        'phase-6': ['Specialist'], 'phase-lot-prep': ['Specialist'], 'phase-pickup-prep': ['Specialist'], 'phase-7': ['Specialist'],
-      } as MemberPhaseRoles,
-      availability: {
-        Mon: 'Full Day', Tue: 'Full Day', Wed: 'Full Day',
-        Thu: 'Full Day', Fri: 'Full Day', Sat: 'Unavailable', Sun: 'Unavailable',
-      },
-      minHoursPerWeek: 0,
-      maxHoursPerWeek: 0,
-      isPriority: false,
-    };
-    setMembers((prev) => [...prev, newMember]);
-    setOpenSections((prev) => new Set([...prev, 'team']));
-    setIsDirty(true);
-  }
-
   function addServiceCategory() {
     const trimmed = newServiceCategory.trim();
     if (!trimmed) return;
@@ -1344,40 +734,21 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
   }
 
   function save() {
-    if (state.access.level !== 'admin' || rosterChanged) return false;
+    if (state.access.level !== 'admin') return false;
     const before = baseline.current;
-    if (teamOnly) {
-      if (members !== before.members) dispatch({ type: 'UPDATE_TEAM_MEMBERS', members });
-    } else {
-      if (phaseTemplates !== before.phaseTemplates) dispatch({ type: 'UPDATE_PHASE_TEMPLATES', phaseTemplates });
-      if (auctionSettings !== before.auctionSettings) dispatch({ type: 'UPDATE_AUCTION_SETTINGS', settings: auctionSettings });
-      if (checklistTemplate !== before.checklistTemplate) dispatch({ type: 'UPDATE_CHECKLIST_TEMPLATE', checklistTemplate });
-      if (services !== before.services) dispatch({ type: 'UPDATE_SERVICES', services });
-    }
-    if (!teamOnly && lists !== before.lists) {
+    if (phaseTemplates !== before.phaseTemplates) dispatch({ type: 'UPDATE_PHASE_TEMPLATES', phaseTemplates });
+    if (auctionSettings !== before.auctionSettings) dispatch({ type: 'UPDATE_AUCTION_SETTINGS', settings: auctionSettings });
+    if (checklistTemplate !== before.checklistTemplate) dispatch({ type: 'UPDATE_CHECKLIST_TEMPLATE', checklistTemplate });
+    if (services !== before.services) dispatch({ type: 'UPDATE_SERVICES', services });
+    if (lists !== before.lists) {
       const changes = new Map(lists.filter((list, i) => list !== before.lists[i]).map((list) => [list.id, list]));
       dispatch({ type: 'UPDATE_LISTS', lists: state.lists.map((list) => changes.get(list.id) ?? list) });
     }
-    baseline.current = { members, lists, phaseTemplates, auctionSettings, checklistTemplate, services };
-    if (teamOnly) clearDraft();
+    baseline.current = { lists, phaseTemplates, auctionSettings, checklistTemplate, services };
     setIsDirty(false);
   }
 
-  useUnsavedChanges(isDirty, save, teamOnly ? clearDraft : undefined);
-
-  function discardDraft() {
-    if (!confirm('Discard your edits and load the latest team?')) return;
-    clearDraft();
-    setIsDirty(false);
-  }
-
-  const afternoonStart = shiftTimeRange('PM', 0, state.shiftTimes);
-  const slotLimits: Record<AvailabilitySlot, string> = {
-    'Full Day': 'Any shift that day',
-    AM: `Ends by ${afternoonStart}`,
-    PM: `Starts at or after ${afternoonStart}`,
-    Unavailable: 'No shifts that day',
-  };
+  useUnsavedChanges(isDirty, save);
 
   /*
    * Every panel on the page, keyed so a group can name the ones it holds.
@@ -1385,167 +756,6 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
    * "Variables" panel, which meant knowing that Flexibility lived inside it.
    */
   const SUBS: Record<string, { title: string; subtitle?: React.ReactNode; body: React.ReactNode }> = {
-    team: {
-      title: 'Team Members',
-      subtitle: `${members.length} members`,
-      body: (
-        <>
-          <div className="px-4 py-3 space-y-2">
-            <p className="text-xs text-ios-gray-500">
-              Choose a member to set weekly hours, regular or temporary availability, and time off.
-            </p>
-            <DraggableMemberList
-              members={members}
-              onUpdate={updateMember}
-              onDelete={deleteMember}
-              onReorder={(reordered) => { setMembers(reordered); setIsDirty(true); }}
-            />
-            <button
-              onClick={addMember}
-              className="w-full py-3.5 border-2 border-dashed border-ios-gray-300 rounded-2xl text-ios-gray-500 text-sm font-semibold min-h-[52px] flex items-center justify-center gap-2"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
-                <path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z" />
-              </svg>
-              Add Team Member
-            </button>
-          </div>
-        </>
-      ),
-    },
-    phaseRoles: {
-      title: 'Phase Roles',
-      subtitle: `${members.length} members`,
-      body: (
-        <>
-          <div className="px-4 py-3 space-y-2">
-            <p className="text-xs text-ios-gray-500">
-              Choose a member, then a phase. Select all roles they can fill. Leave all unchecked to exclude them from that phase.
-            </p>
-            <div className="space-y-2">
-              {members.map((member, i) => (
-                <MemberPhaseRolesCard
-                  key={member.id}
-                  member={member}
-                  onChange={(updated) => updateMember(i, updated)}
-                />
-              ))}
-            </div>
-          </div>
-        </>
-      ),
-    },
-    'list:role': {
-      title: 'Role',
-      subtitle: 'Scheduling reference',
-      body: (
-        <div className="px-4 py-3 space-y-3 text-sm">
-          <p className="text-ios-gray-600">
-            These roles are fixed. Choose who qualifies for each shift in Phase Roles.
-          </p>
-          <dl className="divide-y divide-ios-gray-200">
-            <div className="grid grid-cols-[32%_1fr] gap-3 pb-2 text-xs text-ios-gray-600">
-              <dt>Shift role</dt><dd>Eligible phase roles</dd>
-            </div>
-            {ALL_ROLES.map((role) => (
-              <div key={role} className="grid grid-cols-[32%_1fr] gap-3 py-2 text-teal-900">
-                <dt className="font-semibold">{role}</dt>
-                <dd>{[...new Set([role, ...getRoleQualifiers(role)])].join(', ')}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      ),
-    },
-    'list:availability-block': {
-      title: 'Availability Block',
-      subtitle: 'Scheduling reference',
-      body: (
-        <div className="px-4 py-3 space-y-3 text-sm">
-          <p className="text-ios-gray-600">
-            Set regular hours and dated changes in Team Members. Time off takes priority. The afternoon start in Settings determines the cutoff.
-          </p>
-          <dl className="divide-y divide-ios-gray-200">
-            {AVAILABILITY_SLOTS.map((slot) => (
-              <div key={slot} className="grid grid-cols-[42%_1fr] gap-2 py-2 text-teal-900">
-                <dt className="font-semibold">{AVAILABILITY_LABELS[slot]}</dt>
-                <dd>{slotLimits[slot]}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      ),
-    },
-    teamExperience: {
-      title: 'Team Experience',
-      subtitle: "Pack & Sort and Cleanout competency per member",
-      body: (
-        <>
-          <div className="px-4 py-4 space-y-3">
-            <p className="text-xs text-ios-gray-500">
-              Annotation only — shown as a multiplier on Schedule and Calendar. Does not affect scheduling or hours.
-            </p>
-            <div className="space-y-1">
-              {/* Header row */}
-              <div className="hidden sm:grid grid-cols-[1fr_120px_120px] gap-2 px-1 pb-1">
-                <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wide">Member</span>
-                <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wide text-center">Pack & Sort</span>
-                <span className="text-[11px] font-bold text-ios-gray-500 uppercase tracking-wide text-center">Cleanout</span>
-              </div>
-              {members.map((member, i) => {
-                const exp = member.experience ?? { packAndSort: 'Average', cleanout: 'Average' };
-                return (
-                  <div key={member.id} className="grid grid-cols-2 sm:grid-cols-[1fr_120px_120px] gap-2 items-center bg-ios-gray-50 rounded-xl px-3 py-2 border border-ios-gray-200">
-                    <span className="col-span-2 sm:col-span-1 text-sm font-medium text-teal-900 break-words">{member.name}</span>
-                    {(['packAndSort', 'cleanout'] as const).map((cat) => (
-                      <label key={cat} className="flex flex-col min-w-0 gap-1 text-xs text-ios-gray-600">
-                        <span className="sm:sr-only">{cat === 'packAndSort' ? 'Pack & Sort' : 'Cleanout'}</span>
-                        <select
-                          aria-label={member.name + ' ' + (cat === 'packAndSort' ? 'Pack & Sort' : 'Cleanout')}
-                          value={exp[cat]}
-                          onChange={(e) => {
-                            const updated: TeamMember = {
-                              ...member,
-                              experience: { ...exp, [cat]: e.target.value as ExperienceLevel },
-                            };
-                            updateMember(i, updated);
-                          }}
-                          className={`min-h-[44px] min-w-0 rounded-lg border px-2 py-1 text-sm font-semibold text-center appearance-none cursor-pointer transition-colors ${
-                            exp[cat] === 'High'
-                              ? 'bg-green-100 border-green-300 text-green-800'
-                              : exp[cat] === 'Low'
-                              ? 'bg-amber-100 border-amber-300 text-amber-800'
-                              : 'bg-ios-gray-100 border-ios-gray-300 text-ios-gray-700'
-                          }`}
-                        >
-                          <option value="High">High</option>
-                          <option value="Average">Average</option>
-                          <option value="Low">Low</option>
-                        </select>
-                      </label>
-                    ))}
-                  </div>
-                );
-              })}
-              {members.length === 0 && (
-                <p className="text-sm text-ios-gray-400 text-center py-4">Add team members in the Team section first.</p>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {[
-                { level: 'High', color: 'bg-green-100 text-green-800', mult: '0.85×' },
-                { level: 'Average', color: 'bg-ios-gray-100 text-ios-gray-700', mult: '1.00×' },
-                { level: 'Low', color: 'bg-amber-100 text-amber-800', mult: '1.15×' },
-              ].map(({ level, color, mult }) => (
-                <span key={level} className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${color}`}>
-                  {level} · {mult}
-                </span>
-              ))}
-            </div>
-          </div>
-        </>
-      ),
-    },
     templates: {
       title: 'Task Template',
       subtitle: "Phase hours and base team sizes",
@@ -1869,7 +1079,7 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
         style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)', paddingBottom: '12px' }}
       >
         <div className="flex items-center gap-2">
-          <h1 className="text-xl font-bold text-teal-900 flex-1">{teamOnly ? 'Team' : 'Settings'}</h1>
+          <h1 className="text-xl font-bold text-teal-900 flex-1">Settings</h1>
           <button
             onClick={() => { setRearranging((v) => !v); setOpenSections(new Set()); }}
             aria-pressed={rearranging}
@@ -1882,42 +1092,19 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
           {isDirty ? (
             <button
               onClick={save}
-              disabled={rosterChanged}
               className="bg-teal-700 text-white px-4 py-1.5 rounded-xl text-sm font-semibold min-h-[44px] disabled:opacity-50"
             >
               Save
             </button>
-          ) : !teamOnly && (
+          ) : (
             <span className="text-xs text-ios-gray-400">All changes saved</span>
           )}
         </div>
       </div>
-      {teamOnly && <TeamSyncStatus dirty={isDirty} />}
-      {draftFailed && <p role="alert" className="px-4 py-2 text-sm text-amber-900 bg-amber-50">
-        Draft recovery unavailable. Keep this window open until you save.
-      </p>}
-      {restored && !rosterChanged && (
-        <div role="status" className="flex items-center gap-2 px-4 py-1 bg-teal-50 text-sm text-teal-900">
-          <span className="flex-1">Unsaved Team edits restored. Review before saving.</span>
-          <button onClick={discardDraft} className="min-h-[44px] font-semibold underline">Discard</button>
-        </div>
-      )}
-      {rosterChanged && (
-        <div role="alert" className="px-4 py-3 text-sm bg-amber-50 text-amber-900">
-          {restored ? 'Restored edits are based on an older roster.' : 'The team changed while you were editing.'} Save is paused to protect those changes. Note your edits before reloading.
-          <button
-            onClick={discardDraft}
-            className="block py-2 font-semibold underline"
-          >
-            Discard edits and reload
-          </button>
-        </div>
-      )}
-
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
 
-        <ToolShortcut destination={teamOnly ? WEEKLY_STAFFING : AUTOMATIONS} />
-        {SETTINGS_GROUPS.filter((group) => (group.key === 'employees') === teamOnly).map((group) => {
+        <ToolShortcut destination={AUTOMATIONS} />
+        {SETTINGS_GROUPS.map((group) => {
           const panels = resolveOrder(group, subOrder).map((subKey) => {
             const sub = SUBS[subKey];
             if (!sub) return null;
@@ -1937,7 +1124,6 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
               </AccordionSection>
             );
           });
-          if (teamOnly) return <React.Fragment key={group.key}>{panels}</React.Fragment>;
           return (
             <SettingsGroupCard
               key={group.key}
@@ -1951,7 +1137,7 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
         })}
 
         {/* Bottom save bar */}
-        {isDirty && !rosterChanged && (
+        {isDirty && (
           <button
             onClick={save}
             className="w-full bg-teal-600 text-white py-4 rounded-2xl font-bold text-base min-h-[56px]"
@@ -1961,10 +1147,10 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
         )}
 
         <div className="h-4" />
-        {isDirty && !teamOnly && <FloatingSaveSpacer />}
+        {isDirty && <FloatingSaveSpacer />}
       </div>
 
-      {isDirty && !teamOnly && <FloatingSaveButton onSave={save} />}
+      {isDirty && <FloatingSaveButton onSave={save} />}
     </div>
   );
 }

@@ -10,7 +10,7 @@
  * the merge that keeps a stored order valid when entries are added or removed.
  */
 
-export type SettingsGroupKey = 'employees' | 'project' | 'projectVariables' | 'shiftVariables' | 'access';
+export type SettingsGroupKey = 'project' | 'projectVariables' | 'shiftVariables' | 'access';
 
 /** A `list:<id>` key renders that parameter list; anything else is a panel. */
 export type SettingsSubKey = string;
@@ -23,12 +23,6 @@ export interface SettingsGroup {
 }
 
 export const SETTINGS_GROUPS: SettingsGroup[] = [
-  {
-    key: 'employees',
-    label: 'Employees',
-    subtitle: 'Who works, what they can do, when',
-    subs: ['team', 'phaseRoles', 'teamExperience', 'list:role', 'list:availability-block'],
-  },
   {
     key: 'project',
     label: 'Project Settings',
@@ -62,9 +56,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 
 /** Labels for the panels. Lists are labelled from the list itself. */
 export const SUB_LABELS: Record<string, string> = {
-  team: 'Team Members',
-  phaseRoles: 'Phase Roles',
-  teamExperience: 'Team Experience',
   checklist: 'Checklist Template',
   auctionDefaults: 'Auction Defaults',
   services: 'Services Contracted',
