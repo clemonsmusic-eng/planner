@@ -267,3 +267,33 @@ test('an unjoined device cannot silently upload, and selected recovery fields ar
   assert.equal(merged.name,'Original');
   assert.equal(shared.availability.Mon,'AM');
 });
+
+test('a temporary availability conflict preserves both copies and isolates the override list from regular hours', async()=>{
+  const {api,env}=await fixture();
+  const period = {id:'once', startDate:'2027-01-04', endDate:'2027-01-04', slot:'AM'};
+  const shared = {id:'m', name:'Pat', phaseRoles:{}, availability:{Mon:'Full Day',overrides:[period]}};
+  const changed = {...period,slot:'Custom',startTime:'10:00',endTime:'14:00'};
+  const local = {...shared, availability:{Mon:'PM',overrides:[changed]}};
+  env.serverMember={...shared,updated_at:'v2'};
+  env.roster=[local];
+  env.save('teamMembers',env.roster);
+  await settle();
+  const conflict=api.getSyncState().conflicts[0];
+  assert.equal(api.getSyncState().phase,'conflict');
+  const differences=api.teamDifferences(conflict.mine,conflict.theirs);
+  const temporary=differences.find(change=>change.key==='availabilityOverrides');
+  assert.match(temporary.shared,/2027-01-04.*AM/);
+  assert.match(temporary.local,/10am.*2pm/);
+  const merged={...shared};
+  temporary.apply(merged);
+  assert.equal(merged.availability.Mon,'Full Day');
+  assert.equal(merged.availability.overrides[0].slot,'Custom');
+  assert.equal(shared.availability.overrides[0].slot,'AM');
+  const weekly={...shared};
+  differences.find(change=>change.key==='day-Mon').apply(weekly);
+  assert.equal(weekly.availability.Mon,'PM');
+  assert.equal(weekly.availability.overrides[0].slot,'AM');
+  await api.resolveTakeTheirs(conflict);
+  assert.equal(env.roster[0].availability.overrides[0].slot,'AM');
+  assert.equal(api.readOutbox().length,0);
+});

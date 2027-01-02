@@ -11,6 +11,18 @@ export interface TeamMemberAvailability {
   Sun: AvailabilitySlot;
 }
 
+// Stored alongside the regular weekdays in the existing Team availability JSON.
+export interface AvailabilityOverride {
+  id: string;
+  startDate: string;
+  endDate: string;
+  days?: (keyof TeamMemberAvailability)[];
+  slot: AvailabilitySlot | 'Custom';
+  startTime?: string;
+  endTime?: string;
+  note?: string;
+}
+
 export type RoleType =
   | 'PM'
   | 'Lead'
@@ -40,7 +52,7 @@ export interface TeamMember {
   id: string;
   name: string;
   phaseRoles: MemberPhaseRoles;
-  availability: TeamMemberAvailability;
+  availability: TeamMemberAvailability & { overrides?: AvailabilityOverride[] };
   minHoursPerWeek: number;
   maxHoursPerWeek: number;
   isPriority: boolean;

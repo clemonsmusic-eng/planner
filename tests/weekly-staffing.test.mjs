@@ -103,3 +103,37 @@ test('batch review includes active unlocked drafts across weeks and excludes loc
   assert.deepEqual(preview.reviewIds, ['current', 'next']);
   assert.deepEqual(preview.drafts.map(p => p.id), ['current', 'next', 'locked']);
 });
+
+test('weekly staffing marks only effective temporary days and shows time off first', () => {
+  const alex = member('Alex', { timeOff: [{ startDate: '2026-12-30', endDate: '2026-12-30' }] });
+  alex.availability.overrides = [{
+    id: 'partial', startDate: monday, endDate: '2027-01-01',
+    days: ['Mon', 'Wed', 'Fri'], slot: 'PM', note: 'private note',
+  }];
+  const state = roster([], [alex]);
+  const { days } = weeklyStaffing(state, monday).people[0];
+  assert.deepEqual(days.map(day => day.availability), ['Full Day', 'PM', 'Full Day', 'Time off', 'Full Day', 'PM', 'Full Day']);
+  assert.deepEqual(days.filter(day => day.temporary).map(day => day.date), [monday, '2027-01-01']);
+  assert.doesNotMatch(JSON.stringify(days), /private note/);
+  assert(weeklyStaffing(state, sunday).people[0].days.every(day => !day.temporary && day.availability === 'Full Day'));
+});
+
+test('custom hours flag affected shifts while preserving published bookings and draft review', () => {
+  const alex = member('Alex');
+  alex.availability.overrides = [{
+    id: 'hours', startDate: monday, endDate: monday, slot: 'Custom', startTime: '12:30', endTime: '16:45',
+  }];
+  const job = project('job', [[monday, 'Alex', 3, 'AM']]);
+  const state = roster([job], [alex]);
+  state.scheduleDrafts.job = draft(job, [[monday, 'Alex', 3, 'PM']]);
+  const week = weeklyStaffing(state, monday);
+  const day = week.people[0].days[1];
+  assert.equal(day.availability, 'Custom');
+  assert.match(day.availabilityText, /12:30.*4:45/);
+  assert.equal(day.temporary, true);
+  assert.equal(week.conflictCount, 1);
+  assert.equal(week.openCount, 0);
+  assert.equal(week.scheduledHours, 3);
+  assert.equal(weeklyStaffing(state, monday, true).conflictCount, 0);
+  assert.equal(job.schedule.days[0].entries[0].status, 'assigned');
+});

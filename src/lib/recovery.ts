@@ -1,5 +1,7 @@
-import type { ProjectDocuments, ScheduleResult } from '../types';
+import type { ProjectDocuments, ScheduleResult, TeamMember } from '../types';
 import type { SyncState } from './sync/engine';
+import { temporaryAvailabilityLines } from './teamComparison';
+import { equal } from './sameStoredValue';
 
 export type Part = 'project' | 'schedule' | 'inventory' | 'team';
 export const parts = { project: 'Whole project', schedule: 'Schedule only', inventory: 'Inventory only', team: 'Team member' };
@@ -19,6 +21,7 @@ export type Snapshot = {
   min_hours_per_week?: number;
   max_hours_per_week?: number;
   time_off?: unknown[];
+  availability?: TeamMember['availability'];
   [key: string]: unknown;
 };
 export type Version = {
@@ -39,8 +42,11 @@ function count(n: number, noun: string) {
 
 export function previewLines(data: Snapshot | null, part: Part): string[] {
   if (!data) return ['Deleted'];
-  if (part === 'team') return [data.name ?? '', (data.min_hours_per_week ?? 0) + '–' + (data.max_hours_per_week ?? '∞') + ' hours/week',
-    count(data.time_off?.length ?? 0, 'time off period')];
+  if (part === 'team') {
+    const temporary = temporaryAvailabilityLines(data.availability);
+    return [data.name ?? '', (data.min_hours_per_week ?? 0) + '–' + (data.max_hours_per_week ?? '∞') + ' hours/week',
+      count(data.time_off?.length ?? 0, 'time off period'), count(temporary.length, 'temporary change'), ...temporary];
+  }
   const days = data.schedule?.days ?? [];
   const final = data.documents?.finalInventory;
   const lines: string[] = [];
@@ -62,7 +68,10 @@ export function scopeFields(data: Snapshot | null, part: Part) {
   const docs = data.documents;
   const fields: Record<string, unknown> = {};
   if (part === 'team') {
-    for (const k of ['name','phase_roles','availability','min_hours_per_week','max_hours_per_week','is_priority','experience','time_off','sort_order']) fields[k] = data[k];
+    for (const k of ['name','phase_roles','min_hours_per_week','max_hours_per_week','is_priority','experience','time_off','sort_order']) fields[k] = data[k];
+    const { overrides = [], ...weekly } = data.availability ?? {};
+    fields.availability = weekly;
+    fields.temporary_availability = overrides;
   } else if (part === 'project') {
     Object.assign(fields, data.inputs, { schedule: data.schedule, checklist: data.checklist, documents: docs });
   } else if (part === 'schedule') {
@@ -85,7 +94,7 @@ export function fieldLabel(key: string) {
 export function changedFields(current: Snapshot | null, saved: Snapshot, part: Part) {
   const a = scopeFields(current, part), b = scopeFields(saved, part);
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
-    .filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map(fieldLabel);
+    .filter(k => !equal(a[k], b[k])).map(fieldLabel);
 }
 
 export function restoreBlock(state: SyncState, offline: boolean, draft: boolean, queue: number) {

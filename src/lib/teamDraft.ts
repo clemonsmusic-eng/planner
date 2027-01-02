@@ -1,4 +1,5 @@
 import type { TeamMember } from '../types';
+import { validOverride } from './availability';
 
 interface TeamDraft {
   base: TeamMember[];
@@ -11,6 +12,7 @@ export function sameRoster(a: TeamMember[], b: TeamMember[]) {
   if (a === b) return true;
   const snapshot = (members: TeamMember[]) => JSON.stringify(members.map((member) => ({
     ...member,
+    availability: { ...member.availability, overrides: member.availability?.overrides ?? [] },
     experience: member.experience ?? { packAndSort: 'Average', cleanout: 'Average' },
     timeOff: member.timeOff ?? [],
   })), (_, value) => value && typeof value === 'object' && !Array.isArray(value)
@@ -22,6 +24,8 @@ export function sameRoster(a: TeamMember[], b: TeamMember[]) {
 function isRoster(rows: unknown): rows is TeamMember[] {
   return Array.isArray(rows) && rows.every((row) => row && typeof row.id === 'string'
     && typeof row.name === 'string' && row.availability && row.phaseRoles
+    && (row.availability.overrides === undefined ||
+      (Array.isArray(row.availability.overrides) && row.availability.overrides.every(validOverride)))
     && (!row.timeOff || (Array.isArray(row.timeOff) && row.timeOff.every((period: unknown) =>
       period && typeof period === 'object' && 'startDate' in period && 'endDate' in period))));
 }

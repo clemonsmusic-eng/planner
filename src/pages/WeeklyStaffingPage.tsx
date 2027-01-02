@@ -115,10 +115,31 @@ function Workload({ person }: { person: WeeklyPerson }) {
   );
 }
 
-function availabilityColor(value: DayAvailability) {
+function availabilityColor(value: DayAvailability, temporary: boolean) {
   if (value === 'Time off') return 'text-violet-800 bg-violet-50';
+  if (temporary) return 'text-blue-900 bg-blue-50';
   if (value === 'Unavailable') return 'text-ios-gray-600 bg-ios-gray-100';
   return 'text-teal-800 bg-teal-50';
+}
+
+/** Keep exact hours out of the narrow seven-day grid on phones. */
+function TemporaryHours({ days }: Pick<WeeklyPerson, 'days'>) {
+  const byHours = new Map<string, string[]>();
+  for (const day of days) {
+    if (!day.temporary) continue;
+    const dates = byHours.get(day.availabilityText) ?? [];
+    dates.push(dateLabel(day.date, 'EEE d'));
+    byHours.set(day.availabilityText, dates);
+  }
+  if (!byHours.size) return null;
+  return (
+    <div className="mt-1.5 px-2 py-1.5 rounded-lg text-xs bg-blue-50 text-blue-900">
+      <p className="font-semibold">Temporary availability</p>
+      {[...byHours].map(([label, dates]) => (
+        <p key={label}>{dates.join(', ')} · <span className="whitespace-nowrap font-medium">{label}</span></p>
+      ))}
+    </div>
+  );
 }
 
 function Shift({ shift: a, open, compact }: { shift: WeeklyAssignment; open: OpenSchedule; compact?: boolean }) {
@@ -151,9 +172,12 @@ function StaffTable({ people, dates, today, open }: { people: WeeklyPerson[]; da
         {people.map(person => (
           <tr key={person.member.id} className="hover:bg-ios-gray-100/50">
             <th scope="row" className="px-4 py-3 text-left font-normal"><Workload person={person} /></th>
-            {person.days.map(({ date, availability, shifts }) => (
+            {person.days.map(({ date, availability, availabilityText, temporary, shifts }) => (
               <td key={date} className="py-2 px-1 border-l border-ios-gray-200 space-y-1">
-                <div className={'rounded py-1 ' + availabilityColor(availability)}>{availability}</div>
+                <div className={'rounded py-1 break-words ' + availabilityColor(availability, temporary)}>
+                  {temporary && <span className="block text-[10px] font-semibold">Temporary</span>}
+                  {availabilityText}
+                </div>
                 {shifts.map(a => <Shift shift={a} open={open} compact key={a.projectId + '/' + a.id} />)}
               </td>
             ))}
@@ -171,13 +195,14 @@ function StaffCards({ people, today, open }: { people: WeeklyPerson[]; today: st
         <article key={person.member.id} className="px-3 py-4 bg-white">
           <Workload person={person} />
           <div className="grid grid-cols-7 gap-1 mt-3 text-[10px] xs:text-[11px] text-center">
-            {person.days.map(({ date, availability }) => (
-              <div key={date} className={'rounded-md py-1.5 ' + availabilityColor(availability) + (date === today ? ' ring-1 ring-teal-600' : '')}>
+            {person.days.map(({ date, availability, temporary }) => (
+              <div key={date} className={'rounded-md py-1.5 ' + availabilityColor(availability, temporary) + (date === today ? ' ring-1 ring-teal-600' : '')}>
                 <div>{dateLabel(date, 'EEE')}</div>
-                <div className="font-semibold">{availability === 'Full Day' ? 'All day' : availability === 'Unavailable' ? 'Off' : availability}</div>
+                <div className="font-semibold">{availability === 'Full Day' ? 'All day' : availability === 'Unavailable' ? 'Off' : availability === 'Custom' ? 'Hours' : availability}</div>
               </div>
             ))}
           </div>
+          <TemporaryHours days={person.days} />
           <div className="text-xs space-y-1">
             {person.days.flatMap(day => day.shifts).map(a => (
               <div key={a.projectId + '/' + a.id} className="pt-1"><Shift shift={a} open={open} /></div>
@@ -195,6 +220,7 @@ const filters = {
   'Below minimum': (p: WeeklyPerson) => p.belowMin,
   'Over limit': (p: WeeklyPerson) => p.overMax,
   'Overtime': (p: WeeklyPerson) => p.overtime > 0,
+  'Temporary': (p: WeeklyPerson) => p.days.some(day => day.temporary),
   'Time off': (p: WeeklyPerson) => p.days.some(day => day.availability === 'Time off'),
 };
 

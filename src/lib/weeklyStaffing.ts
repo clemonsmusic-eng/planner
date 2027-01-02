@@ -1,6 +1,7 @@
 import { addDays, startOfWeek } from 'date-fns';
-import type { AppState, AvailabilitySlot, ScheduleEntry } from '../types';
-import { getDayOfWeekKey, parseDate, shiftTimeRange, toISODate } from './dateUtils';
+import type { AppState, ScheduleEntry } from '../types';
+import { parseDate, shiftTimeRange, toISODate } from './dateUtils';
+import { availabilityForDate, availabilityLabel } from './availability';
 import { defaultStartFor, startTimeLookup } from './shiftStartTimes';
 import { buildExternalBookings, reviewedDays } from './staffing';
 import { workingScheduleState } from './scheduleTransactions';
@@ -13,7 +14,7 @@ export type WeeklyAssignment = ScheduleEntry & {
   start: string;
   time: string;
 };
-export type DayAvailability = AvailabilitySlot | 'Time off';
+export type DayAvailability = ReturnType<typeof availabilityForDate>['slot'];
 export type WeeklyPerson = ReturnType<typeof weeklyStaffing>['people'][number];
 
 export function weekDates(weekOf: string) {
@@ -64,9 +65,11 @@ export function weeklyStaffing(state: AppState, weekOf: string, preview = false)
     const shifts = assignments.filter(a => a.assignedMember === member.id);
     const hours = shifts.reduce((sum, a) => sum + a.hours, 0);
     const days = dates.map(date => {
-      const off = member.timeOff?.some(t => t.startDate <= date && date <= t.endDate);
-      const availability: DayAvailability = off ? 'Time off' : member.availability[getDayOfWeekKey(parseDate(date))] ?? 'Unavailable';
-      return { date, availability, shifts: shifts.filter(a => a.date === date) };
+      const effective = availabilityForDate(member, date);
+      return {
+        date, availability: effective.slot, availabilityText: availabilityLabel(effective),
+        temporary: !!effective.override, shifts: shifts.filter(a => a.date === date),
+      };
     });
     return {
       member, hours, days,

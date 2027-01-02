@@ -1,4 +1,5 @@
 import { PHASE_TEMPLATES } from './data';
+import { availabilityLabel, validOverride } from './availability';
 import type { PhaseId, TeamMember } from '../types';
 
 export interface TeamDifference {
@@ -7,6 +8,17 @@ export interface TeamDifference {
   local: string;
   shared: string;
   apply: (target: TeamMember) => void;
+}
+
+/** Use the actual dates and hours so two periods with equal counts can be told apart. */
+export function temporaryAvailabilityLines(availability?: TeamMember['availability']) {
+  const rows = availability?.overrides;
+  if (!Array.isArray(rows)) return [];
+  return rows.filter(validOverride).map(row => {
+    const range = row.startDate === row.endDate ? row.startDate : row.startDate + ' – ' + row.endDate;
+    const hours = availabilityLabel({ slot: row.slot, override: row });
+    return [range, row.days?.join(', '), hours, row.note].filter(Boolean).join(' · ');
+  });
 }
 
 /** A deliberate field-by-field recovery from an unjoined device. Never infer deletions. */
@@ -30,6 +42,12 @@ export function teamDifferences(local: TeamMember, shared: TeamMember) {
       member.availability = { ...member.availability, [day]: value };
     });
   }
+  // Weekly slots and temporary changes can be recovered independently.
+  compare('availabilityOverrides', 'Temporary availability (full list)',
+    temporaryAvailabilityLines(local.availability).join(' / '),
+    temporaryAvailabilityLines(shared.availability).join(' / '), (member) => {
+      member.availability = { ...member.availability, overrides: local.availability.overrides ?? [] };
+    });
   for (const { id, name } of PHASE_TEMPLATES) {
     const roles = local.phaseRoles[id as PhaseId];
     const display = (r: typeof roles) => Array.isArray(r) ? r.join(', ') : r;

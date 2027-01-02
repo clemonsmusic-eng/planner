@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState, useRef } from 'react';
+import { TemporaryAvailability } from '../components/TemporaryAvailability';
 import { TeamSyncStatus } from '../components/TeamSyncStatus';
 import { useAuth } from '../store/AuthContext';
 import { openTeamDraft, sameRoster } from '../lib/teamDraft';
@@ -236,7 +237,7 @@ function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps)
 
           <fieldset>
             <legend className="text-xs font-semibold text-ios-gray-600 uppercase tracking-wide mb-2">
-              Daily Availability
+              Regular weekly availability
             </legend>
             <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-x-5 gap-y-2">
               {DAYS.map((day) => (
@@ -259,6 +260,8 @@ function MemberCard({ member, onChange, onDelete, dragHandle }: MemberCardProps)
               ))}
             </div>
           </fieldset>
+
+          <TemporaryAvailability member={member} onChange={onChange} />
 
           {/* Time Off */}
           <TimeOffSection member={member} onChange={onChange} />
@@ -1387,7 +1390,7 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
         <>
           <div className="px-4 py-3 space-y-2">
             <p className="text-xs text-ios-gray-500">
-              Choose a member to set weekly hours, daily availability and time off.
+              Choose a member to set weekly hours, regular or temporary availability, and time off.
             </p>
             <DraggableMemberList
               members={members}
@@ -1458,7 +1461,7 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
       body: (
         <div className="px-4 py-3 space-y-3 text-sm">
           <p className="text-ios-gray-600">
-            Set availability in Team Members. The afternoon start in Settings determines the cutoff.
+            Set regular hours and dated changes in Team Members. Time off takes priority. The afternoon start in Settings determines the cutoff.
           </p>
           <dl className="divide-y divide-ios-gray-200">
             {AVAILABILITY_SLOTS.map((slot) => (

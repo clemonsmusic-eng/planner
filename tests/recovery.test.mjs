@@ -41,3 +41,15 @@ test('device labels distinguish browsers and the error report never sends raw re
   assert.equal(deviceError({phase:'error',teamError:'Security failure for sample name'}),'Team · Access denied');
   assert.ok(!deviceError({phase:'error',error:'record contains sensitive value'}).includes('sensitive'));
 });
+
+test('Team previews identify temporary hours separately from regular availability and time off', () => {
+  const before = {name:'Pat', availability:{Mon:'Full Day',Tue:'AM'}, time_off:[]};
+  const temporary = {id:'t', startDate:'2027-01-04', endDate:'2027-01-18', days:['Mon'],
+    slot:'Custom', startTime:'10:15', endTime:'16:30', note:'Training'};
+  const after = {...before, availability:{Tue:'AM',Mon:'Full Day',overrides:[temporary]}};
+  assert.deepEqual(changedFields(before,after,'team'),['Temporary availability']);
+  const lines=previewLines(after,'team');
+  assert.ok(lines.includes('1 temporary change'));
+  assert.match(lines.at(-1), /2027-01-04.*2027-01-18.*Mon.*10:15am.*4:30pm.*Training/);
+  assert.deepEqual(changedFields(before,{...before,availability:{...before.availability,overrides:[]}},'team'),[]);
+});

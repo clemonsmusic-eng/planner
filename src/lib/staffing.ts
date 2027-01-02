@@ -1,9 +1,10 @@
+import { availabilityForDate, availabilityLabel, coversShift } from './availability';
 import { budgetOf } from './budgets';
 import { getRoleQualifiers } from './data';
 import { defaultStartFor, startTimeLookup } from './shiftStartTimes';
 import type {
   PhaseId, Project, ProjectInputs, ScheduleDay, ScheduleEntry, ScheduleResult, ShiftTimeSettings,
-  TeamMember, TeamMemberAvailability,
+  TeamMember,
 } from '../types';
 
 type Slot = ScheduleEntry['shift'];
@@ -16,7 +17,6 @@ export type StaffingTask = Job & Pick<ScheduleEntry, 'phaseName' | 'shiftId'> & 
 };
 
 const DEFAULT_TIMES: ShiftTimeSettings = { am: '09:00', pm: '13:00' };
-const DAYS: (keyof TeamMemberAvailability)[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
 // Use a calendar day number, not local clock milliseconds. DST and New Year
@@ -66,7 +66,7 @@ export function buildExternalBookings(projects: Project[], excludeProjectId: str
   return { reservations, times };
 }
 
-function asTimed(bookings: ExternalBookings): TimedBookings {
+export function asTimed(bookings: ExternalBookings): TimedBookings {
   if (Array.isArray(bookings.reservations)) return bookings as TimedBookings;
   const reservations: Reservation[] = [];
   for (const [memberId, dates] of Object.entries(bookings as LegacyBookings)) {
@@ -116,10 +116,13 @@ function crewCalendar(inputs: Context, bookings: ExternalBookings) {
     if (!approvedForRole(member, job.phaseId, job.role)) return 'not approved for this phase role';
     const client = limits.get(job.date);
     if (client && !allows(client, win, times)) return 'outside client availability';
-    if ((member.timeOff ?? []).some((t) => t.startDate <= job.date && job.date <= t.endDate)) return 'on time off';
-    const weekday = DAYS[win.day - win.week];
-    if (!allows(member.availability[weekday], win, times)) return 'unavailable for the full shift';
-    if (win.end > (win.day + 1) * 1440) return 'shift extends past midnight';
+    const available = availabilityForDate(member, job.date);
+    if (available.slot === 'Time off') return 'on time off';
+    const midnight = win.day * 1440;
+    if (win.end > midnight + 1440) return 'shift extends past midnight';
+    if (!coversShift(available, win.start - midnight, win.end - midnight, times.pm)) {
+      return available.override ? 'outside temporary availability (' + availabilityLabel(available) + ')' : 'unavailable for the full shift';
+    }
     for (const other of shifts.get(member.id) ?? []) {
       if (other === self) continue;
       // The existing one-shift-per-day rule applies within a project. On

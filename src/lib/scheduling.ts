@@ -19,9 +19,10 @@ import {
   addWorkdays,
   toISODate,
   formatDateLabel,
-  getDayOfWeekKey,
 } from './dateUtils';
-import { assignShifts, reviewedDays, scheduleTotals, type ExternalBookings } from './staffing';
+import { availabilityForDate, coversShift } from './availability';
+import { defaultStartFor, startTimeLookup } from './shiftStartTimes';
+import { asTimed, assignShifts, reviewedDays, scheduleTotals, type ExternalBookings } from './staffing';
 import { poolBudget, totalBudgetedHours } from './budgets';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -254,15 +255,36 @@ export function generateSchedule(
   // Choose a feasible move date before scoring staff availability. Keep room
   // for every budgeted visit. A short window must never silently drop work.
   const dateSlots = new Map((dateOverrides ?? []).map((row) => [row.date, row.shift]));
-  const availability = (date: Date) => {
+  const bookings = asTimed(existingBookings);
+  const { times } = bookings;
+  const startOf = startTimeLookup(inputs);
+  const availability = (date: Date, moveDay = false) => {
     const day = toISODate(date);
     const required = dateSlots.get(day);
     if (required === 'Unavailable') return -1;
-    return teamMembers.filter((member) => {
-      const slot = member.availability[getDayOfWeekKey(date)];
-      return slot !== 'Unavailable'
-        && (!required || slot === 'Full Day' || required === slot)
-        && !member.timeOff?.some((off) => off.startDate <= day && off.endDate >= day);
+    const phases = moveDay ? (isInbound || moveDayPMActual > 0 ? ['phase-5-1', 'phase-5-2'] : ['phase-5-1']) : ['phase-3'];
+    // Score temporary hours against the actual proposed visits. A spare hour
+    // outside the shift must not pull a move away from a better staffed date.
+    const windows = phases.flatMap(id => {
+      const template = phaseTemplates.find(p => p.id === id);
+      if (!template) return [];
+      const edit = inputs.shiftEdits?.find(e => e.phaseId === id && e.date === day);
+      const fixed = startOf(id, day);
+      const shift = edit?.shift ?? resolveShift(template.shift, template.isAM, template.isPM, clientTimePreference, required);
+      const choices = template.shift === 'client-pref' && !required && !fixed && !edit?.shift ? ['AM', 'PM'] as const : [shift];
+      return choices.map(slot => {
+        const [h, m] = (fixed || defaultStartFor(slot, times)).split(':').map(Number);
+        const start = h * 60 + m;
+        return {start, end: start + Math.round((edit?.hours ?? template.minHours) * 60)};
+      });
+    });
+    return teamMembers.filter(member => {
+      const effective = availabilityForDate(member, day);
+      if (effective.slot === 'Time off' || effective.slot === 'Unavailable') return false;
+      if (effective.override) return windows.some(({ start, end }) =>
+        coversShift(effective, start, end, times.pm) &&
+        (!required || coversShift({slot:required}, start, end, times.pm)));
+      return !required || effective.slot === 'Full Day' || required === effective.slot;
     }).length;
   };
   const target = parseISO(targetMoveDate);
@@ -279,7 +301,7 @@ export function generateSchedule(
   for (let offset = -flex; offset <= flex; offset++) {
     const candidate = offset ? addWorkdays(target, offset) : target;
     const iso = toISODate(candidate);
-    const moveAvailability = availability(candidate);
+    const moveAvailability = availability(candidate, true);
     if ((inputs.hardDeadline && iso > inputs.hardDeadline) || moveAvailability < 0) continue;
     const limit = hasFinalPack ? addWorkdays(candidate, -1) : candidate;
     // Existing moves or removals can change the generated order. In that
@@ -627,7 +649,7 @@ export function generateSchedule(
   // ── 5. Assign team members ────────────────────────────────────────────────────
 
   const { entries, lockedPM, lockedAssistPM } = assignShifts(
-    tasks, inputs, teamMembers, existingBookings, () => makeId('entry')
+    tasks, inputs, teamMembers, bookings, () => makeId('entry')
   );
   const dayMap = new Map<string, ScheduleEntry[]>();
   for (const entry of entries) {
@@ -641,7 +663,7 @@ export function generateSchedule(
   if (phaseIssue) throw new Error(phaseIssue);
   // Keep the requested assignment on inputs for later regeneration, but a
   // saved request cannot put someone on time off back onto a fresh schedule.
-  const days = reviewedDays(grouped, inputs, teamMembers, existingBookings).map((day) => ({
+  const days = reviewedDays(grouped, inputs, teamMembers, bookings).map((day) => ({
     ...day,
     entries: day.entries.map((entry): ScheduleEntry => entry.status === 'conflict'
       ? { ...entry, assignedMember: null, assignedMemberName: null, status: 'needs-assignment' }
@@ -649,7 +671,7 @@ export function generateSchedule(
   }));
   return {
     days,
-    ...scheduleTotals(days, teamMembers, totalBudgetedHours(phaseBudgets), existingBookings),
+    ...scheduleTotals(days, teamMembers, totalBudgetedHours(phaseBudgets), bookings),
     lockedPM,
     lockedAssistPM,
     suggestedDates: deriveSuggestedDates(days, suggestedDates),
