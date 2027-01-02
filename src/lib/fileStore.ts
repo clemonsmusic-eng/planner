@@ -127,14 +127,27 @@ export async function putFile(id: string, blob: Blob, projectId?: string): Promi
   void uploadFile(id, blob, projectId);
 }
 
-async function uploadFile(id: string, blob: Blob, projectId: string): Promise<boolean> {
-  if (!supabase) return false;
-  const { error } = await supabase.storage
-    .from(BUCKET)
-    .upload(pathFor(projectId, id), blob, { upsert: true, contentType: blob.type || undefined });
-  if (error) return false;
-  markUploaded(id, true);
-  return true;
+// The metadata sync may finish before a large file does. Its sweep should
+// wait for the same upload instead of sending a second copy over cellular.
+const uploads = new Map<string, Promise<boolean>>();
+
+function uploadFile(id: string, blob: Blob, projectId: string): Promise<boolean> {
+  if (!supabase) return Promise.resolve(false);
+  const path = pathFor(projectId, id);
+  const active = uploads.get(path);
+  if (active) return active;
+  if (isUploaded(id)) return Promise.resolve(true);
+  const upload = supabase.storage.from(BUCKET)
+    .upload(path, blob, { upsert: true, contentType: blob.type || undefined })
+    .then(({ error }) => {
+      if (error) return false;
+      markUploaded(id, true);
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => { uploads.delete(path); });
+  uploads.set(path, upload);
+  return upload;
 }
 
 /**

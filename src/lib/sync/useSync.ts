@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { getSyncState, subscribe, type SyncState } from './engine';
 
-/** The engine's status, as React state. */
+// Saving an attachment can enqueue a sync during the project reducer.
+// Keep the queue synchronous, but notify React after the current render.
+function subscribeToStatus(notify: () => void) {
+  return subscribe(() => queueMicrotask(notify));
+}
+
 export function useSync(): SyncState {
-  const [state, setState] = useState<SyncState>(getSyncState);
-  useEffect(() => subscribe(setState), []);
-  return state;
+  return useSyncExternalStore(subscribeToStatus, getSyncState);
 }
 
 /** One short line for a status pill: what is happening, in the user's terms. */

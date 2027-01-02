@@ -57,7 +57,7 @@ type Action =
   | { type: 'UPDATE_CHECKLIST'; id: string; checklist: ProjectChecklist }
   | { type: 'LOAD_STATE'; state: Partial<AppState>; restored?: AppState['scheduleDrafts'] }
   | { type: 'SET_LOCK'; projectId: string; which: 'inputs' | 'schedule'; locked: boolean }
-  | { type: 'UPDATE_DOCUMENTS'; projectId: string; documents: ProjectDocuments }
+  | { type: 'UPDATE_DOCUMENTS'; projectId: string; update: (current: ProjectDocuments) => ProjectDocuments }
   | { type: 'UPDATE_SUPPLIES'; supplies: SupplyItem[] }
   | { type: 'UPDATE_SUPPLY_CATEGORIES'; categories: string[]; supplies?: SupplyItem[] }
   | { type: 'UPDATE_SHIFT_TIMES'; times: ShiftTimeSettings }
@@ -172,9 +172,11 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'UPDATE_DOCUMENTS': {
+      // Files may finish saving after sync has brought in newer documents.
+      if (!state.projects.some(p => p.id === action.projectId)) return state;
       const projects = state.projects.map((p) =>
         p.id === action.projectId
-          ? { ...p, documents: action.documents, updatedAt: new Date().toISOString() }
+          ? { ...p, documents: action.update(normalizeDocuments(p.documents)), updatedAt: new Date().toISOString() }
           : p
       );
       saveProjects(projects);
@@ -561,9 +563,7 @@ function PlannerProvider({ children, owner }: { children: ReactNode; owner: stri
   // only what's small enough for localStorage is written back through here.
 
   function updateDocuments(projectId: string, fn: (docs: ProjectDocuments) => ProjectDocuments) {
-    const project = state.projects.find((p) => p.id === projectId);
-    if (!project) return;
-    dispatch({ type: 'UPDATE_DOCUMENTS', projectId, documents: fn(normalizeDocuments(project.documents)) });
+    dispatch({ type: 'UPDATE_DOCUMENTS', projectId, update: fn });
   }
 
   /*

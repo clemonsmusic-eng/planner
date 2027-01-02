@@ -4,7 +4,7 @@ import { Card } from './Card';
 import { ConfirmSheet } from './ConfirmSheet';
 import { deleteFile, getFile, getFileUrl, putFile } from '../lib/fileStore';
 import { formatFileSize } from '../lib/documents';
-import { isNativePlan as isSweetHome } from '../lib/finalInventory';
+import { floorPlanUploadType, isNativePlan as isSweetHome } from '../lib/floorPlanFiles';
 import type { ProjectFile } from '../types';
 
 const loadViewer = () => import('./SweetHomePreview').catch(() => ({
@@ -26,7 +26,7 @@ const SweetHomePreview = lazy(loadViewer);
 export function FileList({
   files,
   projectId,
-  accept,
+  kind,
   emptyLabel,
   addLabel,
   onAdd,
@@ -39,8 +39,7 @@ export function FileList({
    * read to decide who may add or remove one.
    */
   projectId: string;
-  /** File input accept string, e.g. 'application/pdf' or 'image/*'. */
-  accept: string;
+  kind: 'photo' | 'floorPlan';
   emptyLabel: string;
   addLabel: string;
   onAdd: (added: ProjectFile[]) => void;
@@ -55,8 +54,8 @@ export function FileList({
 
   // Load the viewer on entry to Floor Plans, before the device loses signal.
   useEffect(() => {
-    if (accept.includes('.sh3d')) void loadViewer();
-  }, [accept]);
+    if (kind === 'floorPlan') void loadViewer();
+  }, [kind]);
 
   useEffect(() => {
     if (!preview) return;
@@ -78,31 +77,47 @@ export function FileList({
     };
   }, [preview, projectId]);
 
-  const isImages = accept.startsWith('image');
+  const isImages = kind === 'photo';
 
   async function handleFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
     setBusy(true);
     setError(null);
     const added: ProjectFile[] = [];
+    const unsupported: string[] = [];
     try {
       for (const file of Array.from(list)) {
+        const type = isImages ? file.type : floorPlanUploadType(file);
+        if (type === undefined) {
+          unsupported.push(file.name);
+          continue;
+        }
         const id = `f-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-        await putFile(id, file, projectId);
+        // Keep the stored blob's type consistent with the preview, even when
+        // Files provided no type. Slicing keeps the original bytes intact.
+        const blob = type === file.type ? file : file.slice(0, file.size, type);
+        await putFile(id, blob, projectId);
         added.push({
           id,
           name: file.name,
-          type: file.type,
+          type,
           size: file.size,
           addedAt: new Date().toISOString(),
         });
       }
-      onAdd(added);
-    } catch {
+      if (added.length) onAdd(added);
+      if (unsupported.length) {
+        setError('Skipped ' + unsupported.join(', ') + '. Choose a .sh3d, .sh3x, PDF or image file.');
+      }
+    } catch (cause) {
       // Quota or a private-mode browser with IndexedDB disabled. Roll back the
       // blobs that did land so we don't leave orphans behind the metadata.
       for (const a of added) await deleteFile(a.id, projectId, true);
-      setError("Couldn't save — the browser is out of storage for this site.");
+      const reason = cause instanceof DOMException ? cause.name : '';
+      setError(reason === 'QuotaExceededError' ? 'Device storage is full. Free up space and try again.'
+        : reason === 'NotReadableError' || reason === 'NotFoundError'
+          ? 'Could not read the file. Download it to this device in Files and try again.'
+          : 'Could not save the selected files. Check device storage and try again.');
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = '';
@@ -124,7 +139,7 @@ export function FileList({
       <div className="space-y-2">
         {error && (
           <div className="px-3 py-2.5 rounded-xl bg-red-50 border border-red-200">
-            <p className="text-xs text-red-800">{error}</p>
+            <p role="alert" className="text-xs text-red-800 break-words">{error}</p>
           </div>
         )}
 
@@ -168,7 +183,7 @@ export function FileList({
         <input
           ref={inputRef}
           type="file"
-          accept={accept}
+          accept={isImages ? 'image/*' : undefined}
           multiple
           className="hidden"
           onChange={(e) => handleFiles(e.target.files)}

@@ -42,7 +42,7 @@ export function FloorPlansPage() {
           key={activeProject.id}
           files={files}
           projectId={activeProject.id}
-          accept="application/pdf,image/*,.sh3d,.sh3x"
+          kind="floorPlan"
           emptyLabel="No floor plans yet."
           addLabel="+ Add Floor Plan"
           onAdd={(added) =>
@@ -56,7 +56,7 @@ export function FloorPlansPage() {
           }
         />
         <p className="text-center text-xs text-ios-gray-600 mt-3">
-          Add a PDF, an image or a Sweet Home 3D file (.sh3d or .sh3x). Select a file to preview it.
+          Choose a Sweet Home 3D plan (.sh3d or .sh3x), PDF or image. On iPhone, tap Choose File to browse Files.
         </p>
       </div>
       {review && <FinalSourceSheet project={activeProject} close={() => setReview(false)}

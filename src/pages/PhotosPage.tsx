@@ -34,7 +34,7 @@ export function PhotosPage() {
           <FileList
             files={files}
             projectId={activeProject.id}
-            accept="image/*"
+            kind="photo"
             emptyLabel={`No photos in ${openFolder} yet.`}
             addLabel="+ Add Photos"
             onAdd={(added) =>

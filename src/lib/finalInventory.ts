@@ -1,8 +1,7 @@
 import type { FinalInventory, InventoryCategory, InventoryItem, ProjectDocuments, ProjectFile } from '../types';
 import { prepareInventory } from './projectInventory';
 
-export const isNativePlan = (file: ProjectFile) => /\.sh3[dx]$/i.test(file.name);
-export const isInventoryPlan = (file: ProjectFile) => isNativePlan(file) || /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+export { isNativePlan, isInventoryPlan } from './floorPlanFiles';
 
 export interface PlanEntry {
   key?: string;
