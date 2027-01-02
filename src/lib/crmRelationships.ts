@@ -1,6 +1,7 @@
 import { addDays, format, isValid, parseISO } from 'date-fns';
 import type { CrmActivity, CrmContact, CrmRelationship, Project } from '../types';
 import { matchKeys } from './contactsIo';
+import { isCommunity, projectCommunity } from './communities';
 import { projectContactLinks } from './contacts';
 import { toISODate } from './dateUtils';
 import { completedMoves, sortMoves, type CompletedClient } from './completedProjects';
@@ -78,11 +79,9 @@ export function contactMetrics(contacts: CrmContact[], relationships: CrmRelatio
   return data;
 }
 
-const normalized = (v?: string) => v?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
-export function relatedProjects(contact: CrmContact, projects: Project[]) {
-  const community = normalized(contact.contactType) === 'community' ? normalized(contact.company || contact.name) : '';
+export function relatedProjects(contact: CrmContact, projects: Project[], crm: CrmContact[] = [contact]) {
   return projects.filter(p => projectContactLinks(p.inputs).some(row => row.crmId === contact.id) ||
-    (community && (p.inputs.communityId ? p.inputs.communityId === contact.id : normalized(p.inputs.community) === community)));
+    (isCommunity(contact) && projectCommunity(p.inputs, crm)?.id === contact.id));
 }
 
 /** Show the project-specific assignment, which can differ from a person's usual job. */
@@ -95,13 +94,28 @@ function contractorRoles(project: Project, crmId: string) {
 
 /** Use the completed directory's move dates, including repeat moves, before a planning target. */
 export function contactHistory(contact: CrmContact, projects: Project[], crm: CrmContact[], history: CompletedClient[]) {
-  const linked = relatedProjects(contact, projects);
+  const linked = relatedProjects(contact, projects, crm);
   const roles = new Map(linked.map(p => [p.id, contractorRoles(p, contact.id)]));
   const archived = sortMoves(completedMoves(history, projects, crm).filter(m =>
     m.crmId === contact.id || (m.projectId && roles.has(m.projectId))), 'date', true);
   const active = linked.filter(p => p.inputs.status !== 'archived').map(project => {
-    const dates = project.schedule?.days.filter(d => d.entries.some(e => /^phase-5-[12]$/.test(e.phaseId))).map(d => d.date);
+    const dates = project.schedule?.days.filter(d => validDate(d.date) && d.entries.some(e => /^phase-5-[12]$/.test(e.phaseId))).map(d => d.date);
     return { project, dates: dates?.length ? [...new Set(dates)].sort() : [] };
   });
   return { active, archived, roles };
+}
+
+/** Each published move day counts once, even with multiple shifts.
+ * Drafts and unscheduled targets stay separate from actual move days. */
+export function moveTimeline(active: ReturnType<typeof contactHistory>['active'], today: string) {
+  const planned = active.filter(({project, dates}) => project.inputs.status === 'draft' || !dates.length)
+    .map(({project, dates}) => ({project, date: dates[0] || project.inputs.targetMoveDate || ''}))
+    .sort((a,b) => (a.date || 'z').localeCompare(b.date || 'z'));
+  const moves = active.flatMap(({project,dates}) => project.inputs.status === 'draft' ? [] :
+    dates.map(date => ({project, date}))).sort((a,b) => a.date.localeCompare(b.date));
+  return {
+    upcoming: moves.filter(m => m.date >= today),
+    previous: moves.filter(m => m.date < today).reverse(),
+    planned,
+  };
 }

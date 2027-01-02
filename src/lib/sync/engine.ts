@@ -51,7 +51,7 @@ const TEAM = 'teamMembers';
 const primaryKey = (entity: string) => entity === 'appSettings' ? 'key' : 'id';
 // Multiple devices may create or update the same occurrence while offline.
 const protectWorkflow = (entity: string, id: string) =>
-  entity === 'crmRelationships' || entity === 'automationRecords' ||
+  entity === 'crmContacts' || entity === 'crmRelationships' || entity === 'automationRecords' ||
   (entity === 'appSettings' && (id === 'automation_rules' || id.startsWith('community_group/')));
 type TeamStatus = 'waiting' | 'checking' | 'confirmed' | 'failed' | 'conflict' | 'unknown';
 
@@ -191,13 +191,13 @@ async function pushOne(pending: Pending): Promise<Conflict | null> {
   const baseline = getBaseline(pending.entity, pending.id);
   if (pending.op === 'delete') {
     const request = supabase.from(entity.table).delete().eq(primaryKey(entity.key), pending.id);
-    if (pending.entity !== TEAM) {
+    if (pending.entity !== TEAM && pending.entity !== 'projects' && pending.entity !== 'crmContacts') {
       const { error } = await request;
       if (error) throw error;
       return null;
     }
     if (!baseline) {
-      // A new member removed offline may never have reached the server.
+      // A new record removed offline may never have reached the server.
       const clash = await readConflict(entity, pending, null);
       return clash.theirs ? clash : null;
     }

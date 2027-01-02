@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { contractorAfterEdit, contractorConfirmed, suggestedPrimary } from '../lib/projectLogistics';
 import { useApp, useBeforeUnload } from '../store/AppContext';
 import { contactSummary, emptyContactDetails, resolveContact } from '../lib/contacts';
 import type { ContactDetails, ContractorContact, Project, ProjectContractor } from '../types';
@@ -69,10 +70,6 @@ function ContactPicker({ project, added, choose, close }: {
   );
 }
 
-function suggestedPrimary(rows: ContractorContact[]) {
-  return rows.find(c => /\bdriver\b/i.test(c.role))?.id ?? rows[0]?.id;
-}
-
 export function ContractorForm({ initial, project, onSave, onCancel }: {
   initial?: ProjectContractor;
   project: Project;
@@ -111,18 +108,21 @@ export function ContractorForm({ initial, project, onSave, onCancel }: {
     setDraft({ ...draft, contacts: draft.contacts.filter(c => c.id !== row.id) });
   }
 
-  function save() {
+  function currentBooking() {
     const contacts = draft.contacts.map(row => {
       const contact: ContractorContact = { id: row.id, role: trim(row.role) || 'Contact', crmId: row.crmId, primary: firstCall === row.id };
       if (!row.crmId && row.details) contact.details = { ...row.details, ...contactFields(row.details), company: trim(draft.company) };
       return contact;
     });
-    onSave({ ...draft, company: trim(draft.company), service: trim(draft.service), date: draft.date || undefined,
+    return contractorAfterEdit(initial, { ...draft, company: trim(draft.company), service: trim(draft.service), date: draft.date || undefined,
       time: trim(draft.time) || undefined, notes: trim(draft.notes) || undefined, contacts });
   }
 
+  const next = currentBooking();
+  const confirmed = initial && contractorConfirmed(initial, project, state.shiftTimes);
+  const resetsConfirmation = confirmed && !next.confirmedAt;
   return (
-    <form className="space-y-4 text-sm font-medium text-teal-900" onSubmit={e => { e.preventDefault(); save(); }}
+    <form className="space-y-4 text-sm font-medium text-teal-900" onSubmit={e => { e.preventDefault(); onSave(next); }}
       onInvalidCapture={e => { const group = (e.target as HTMLElement).closest('details'); if (group) group.open = true; }}>
       <div className={grid}>
         <label className="min-w-0">Service
@@ -157,6 +157,7 @@ export function ContractorForm({ initial, project, onSave, onCancel }: {
         <datalist id={roleList}>{roles.map(role => <option key={role} value={role} />)}</datalist>
         {draft.contacts.map((row, index) => {
           const { details, missing, linked } = resolveContact(row, state.crmContacts);
+          const blocked = !!row.crmId && state.crmRelationships.some(r => r.id === row.crmId && r.status === 'Do not contact');
           const label = missing ? 'Contact removed from CRM' : details.name || details.company || 'Contact ' + (index + 1);
           const set = (patch: Partial<ContactDetails>) => change(row, { details: { ...details, ...patch } });
           return (
@@ -170,7 +171,7 @@ export function ContractorForm({ initial, project, onSave, onCancel }: {
                 {linked && (missing ? <p className="text-amber-800">This CRM link is unavailable. Remove it and choose a different person.</p> :
                   <div className="text-xs space-y-1">
                     <p className="text-teal-700">Linked to CRM · {contactSummary(details)}</p>
-                    <p>{[details.cellPhone, details.workPhone, details.email].filter(Boolean).join(' · ')}</p>
+                    <p>{blocked ? 'Do not contact' : [details.cellPhone, details.workPhone, details.email].filter(Boolean).join(' · ')}</p>
                   </div>)}
                 <div className={grid}>
                   <label className={linked ? 'sm:col-span-2' : ''}>Role
@@ -210,6 +211,11 @@ export function ContractorForm({ initial, project, onSave, onCancel }: {
         <textarea className={field} rows={2} value={draft.notes || ''} placeholder="Parking, equipment or instructions"
           onChange={e => setDraft({ ...draft, notes: e.target.value })} />
       </label>
+      {confirmed && <p role="status" className={'rounded-xl px-3 py-2 text-sm ' +
+        (resetsConfirmation ? 'bg-amber-50 text-amber-900' : 'bg-teal-50 text-teal-900')}>
+        {resetsConfirmation ? 'Saving these changes resets confirmation. Reconfirm the updated arrangements with the contractor.' :
+          'Confirmation stays in place for notes-only edits.'}
+      </p>}
       <footer className="flex flex-wrap gap-2 justify-end border-t border-ios-gray-200 pt-3">
         <button type="button" className={button} onClick={onCancel}>Cancel</button>
         <button type="submit" className="min-h-11 px-4 py-2 rounded-lg font-semibold text-white bg-teal-700 hover:bg-teal-800">Save contractor</button>

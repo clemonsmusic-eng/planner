@@ -3,13 +3,14 @@ import { addDays, parseISO } from 'date-fns';
 import { OutreachDialog } from './OutreachDialog';
 import { useApp, useBeforeUnload } from '../store/AppContext';
 import type { CrmActivity, CrmContact, CrmRelationship } from '../types';
-import { supabase } from '../lib/supabase';
+import { MergeContacts } from './MergeContacts';
+import { CommunityDirectory } from './CommunityDirectory';
+import { ProjectHistory } from './ProjectHistory';
 import { communityMembers, communityName, communityRecords, isCommunity } from '../lib/communities';
 import { communityRoster, contactSummary } from '../lib/contacts';
-import { type CompletedClient, moveDateLabel } from '../lib/completedProjects';
 import { toISODate } from '../lib/dateUtils';
 import {
-  activityKinds, completeFollowUp, contactHistory, createRelationship, dayLabel, followUpTiming,
+  activityKinds, completeFollowUp, createRelationship, dayLabel, followUpTiming,
   lastInteraction, possibleMatches, relatedProjects, stages, validDate,
 } from '../lib/crmRelationships';
 
@@ -154,58 +155,6 @@ function Actions({ row, today, onEdit, onSave }: {
   );
 }
 
-function ProjectHistory({ contact }: { contact: CrmContact }) {
-  const { state, dispatch } = useApp();
-  const [history, setHistory] = useState<CompletedClient[]>([]);
-  const [status, setStatus] = useState(supabase ? 'loading' : 'ready');
-  useEffect(() => {
-    if (!supabase) return;
-    const controller = new AbortController();
-    supabase.from('completed_clients')
-      .select('id, project_id, crm_id, first_name, last_name, nickname, community, room, move_date, month_day, move_type')
-      .abortSignal(controller.signal)
-      .then(({ data, error }) => {
-        if (controller.signal.aborted) return;
-        if (data) setHistory(data.map(h => ({ ...h, contacts: [], notes: '', pets: '' })));
-        setStatus(error ? 'unavailable' : 'ready');
-      });
-    return () => controller.abort();
-  }, []);
-  const { active, archived, roles } = contactHistory(contact, state.projects, state.crmContacts, history);
-  function assignments(projectId: string) {
-    return roles.get(projectId)?.map(role => (
-      <span key={role} className="block mt-1 text-xs text-teal-800 font-medium break-words">{role}</span>
-    ));
-  }
-  function open(id: string) {
-    const project = state.projects.find(p => p.id === id);
-    if (!project) return;
-    dispatch({ type: 'SET_ACTIVE_PROJECT', id });
-    dispatch({ type: 'SET_ACTIVE_TAB', tab: project.schedule ? 'plan' : 'inputs' });
-  }
-  return (
-    <div className="text-sm">
-      {status === 'loading' && <p role="status">Checking Completed Projects…</p>}
-      {status === 'unavailable' && <p className="text-amber-900 mb-2">Completed Projects is unavailable. Showing the projects on this device.</p>}
-      <h3 className="text-base font-semibold">Current projects ({active.length})</h3>
-      {active.map(({project:p,dates}) => <button key={p.id} className="w-full text-left py-3 border-b border-ios-gray-200 hover:bg-teal-50" onClick={() => open(p.id)}>
-        <span className="font-semibold break-words">{p.inputs.clientName || p.inputs.projectName} →</span>
-        {assignments(p.id)}
-        <span className="block text-ios-gray-600 mt-1 text-xs">{p.inputs.status === 'draft' ? 'Draft · ' : ''}
-          {dates.length ? dates.map(dayLabel).join(', ') : p.inputs.targetMoveDate ? 'Target · ' + dayLabel(p.inputs.targetMoveDate) : 'No date yet'}</span>
-      </button>)}
-      <h3 className="mt-5 text-base font-semibold">Completed moves ({archived.length})</h3>
-      {archived.map(m => <button key={m.id} disabled={!m.projectId}
-        className="w-full text-left py-3 border-b border-ios-gray-200 enabled:hover:bg-teal-50" onClick={() => m.projectId && open(m.projectId)}>
-        <span className="font-semibold break-words">{m.name}{m.projectId && ' →'}</span>
-        {m.projectId && assignments(m.projectId)}
-        <span className="block text-ios-gray-600 mt-1 text-xs">{[moveDateLabel(m), m.room && 'Room ' + m.room, m.moveType].filter(Boolean).join(' · ')}</span>
-      </button>)}
-      {!active.length && !archived.length && status !== 'loading' && <p className="mt-2 text-ios-gray-600">No linked projects yet.</p>}
-    </div>
-  );
-}
-
 export function CrmContactProfile({ contact, today, edit, close, open }: {
   contact: CrmContact; today: string; edit: () => void; close: () => void; open: (contact: CrmContact) => void;
 }) {
@@ -214,6 +163,8 @@ export function CrmContactProfile({ contact, today, edit, close, open }: {
   const row = original ?? createRelationship(contact.id);
   const [tab, setTab] = useState<typeof tabs[number]>('Activity');
   const [mode, setMode] = useState<Edit | null>(null);
+  const [merge, setMerge] = useState<CrmContact | 'search' | null>(null);
+  const [manage, setManage] = useState(false);
   const [outreach, setOutreach] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useBeforeUnload(!!mode);
@@ -235,7 +186,7 @@ export function CrmContactProfile({ contact, today, edit, close, open }: {
   });
   const roster = memberships.length || isCommunity(contact) ? [] :
     communityRoster(state.crmContacts, contact.company || contact.name).filter(c => c.id !== contact.id);
-  const linked = relatedProjects(contact, state.projects);
+  const linked = relatedProjects(contact, state.projects, state.crmContacts);
   const blocked = row.status === 'Do not contact';
   function exit() {
     if (mode) {
@@ -257,6 +208,7 @@ export function CrmContactProfile({ contact, today, edit, close, open }: {
           {contact.name && contact.company && <p className="text-sm text-ios-gray-600 line-clamp-1">{contact.company}</p>}
           {blocked && <p role="status" className="my-2 py-2 px-3 text-sm font-semibold text-red-800 bg-red-50 rounded-lg">Do not contact · Outreach and reminders are disabled</p>}
           {!mode && <>
+            {isCommunity(contact) && <button className={secondary + ' w-full mt-2'} onClick={() => setManage(true)}>Community profile &amp; move requirements</button>}
             {!blocked && <div className="flex flex-wrap gap-x-5">
               <button className={link} onClick={() => setOutreach(true)}>Draft message</button>
               {contact.cellPhone && <a className={link} href={'tel:' + contact.cellPhone.replace(/[^0-9+,#*]/g,'')}>Call cell</a>}
@@ -281,9 +233,15 @@ export function CrmContactProfile({ contact, today, edit, close, open }: {
               {!!matches.length && <section className="p-3 rounded-xl bg-amber-50 text-amber-900 text-sm">
                 <h3 className="font-semibold">Possible duplicates</h3>
                 <p className="mt-1">A shared office number may belong to several contacts. Review each match before making changes.</p>
-                {matches.map(({ contact: match, field }) => <button className={link + ' text-left block w-full break-words'} key={match.id}
-                  onClick={() => open(match)}>{contactSummary(match)} · {field} →</button>)}
+                {matches.map(({ contact: match, field }) => <div key={match.id} className="flex flex-wrap items-center gap-x-2">
+                  <button className={link + ' text-left min-w-0 flex-1 break-words'} onClick={() => open(match)}>
+                    {contactSummary(match)} · {field} →
+                  </button>
+                  {state.access.level === 'admin' && isCommunity(contact) === isCommunity(match) &&
+                    <button className={secondary} onClick={() => setMerge(match)}>Review merge</button>}
+                </div>)}
               </section>}
+              {state.access.level === 'admin' && <button className={secondary} onClick={() => setMerge('search')}>Find a duplicate to merge</button>}
               <dl className="space-y-3">
                 {Object.entries({
                   'Contact name': contact.name, Company: contact.company, 'Work phone': contact.workPhone, 'Cell phone': contact.cellPhone,
@@ -312,6 +270,9 @@ export function CrmContactProfile({ contact, today, edit, close, open }: {
             </>}
         </div>
       </div>
+      {merge && state.access.level === 'admin' && <MergeContacts first={contact} initial={merge === 'search' ? undefined : merge}
+        today={today} close={() => setMerge(null)} complete={result => { setMerge(null); open(result); setTab('Activity'); }} />}
+      {manage && <CommunityDirectory initialId={contact.id} close={() => setManage(false)} />}
       {outreach && <OutreachDialog template="crm" contact={contact} onClose={() => setOutreach(false)} />}
     </dialog>
   );

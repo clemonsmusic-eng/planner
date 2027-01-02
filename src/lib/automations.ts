@@ -6,11 +6,14 @@ import { buildChecklistView, type ChecklistItemView } from './checklist';
 import { contactSummary } from './contacts';
 import { dayLabel, lastInteraction, validDate } from './crmRelationships';
 import { moveContacts, projectLabel, publishedMoves } from './moveDay';
+import { coordinationChecks } from './moveReadiness';
+import { projectHours } from './projectHoursReport';
+import { phoneHref } from './projectLogistics';
 import { buildExternalBookings, reviewedDays } from './staffing';
 import { availableOf, usedEverywhere } from './supplies';
 import type { OutreachTemplate } from './outreach';
 
-export type Category = 'Schedule' | 'Preparation' | 'Checklist' | 'Messages' | 'CRM' | 'Supplies' | 'Wrap-up' | 'Custom';
+export type Category = 'Coordination' | 'Hours' | 'Schedule' | 'Preparation' | 'Checklist' | 'Messages' | 'CRM' | 'Supplies' | 'Wrap-up' | 'Custom';
 export interface Task {
   id: string;
   title: string;
@@ -22,6 +25,7 @@ export interface Task {
   projectId?: string;
   contactId?: string;
   eventDate?: string;
+  moveDayView?: AppState['moveDayView'];
   message?: OutreachTemplate;
   critical?: boolean;
   actionable?: boolean;
@@ -118,6 +122,24 @@ export function buildAutomations(state: AppState, today: string): TaskWithStatus
         detail:list[0].text + (list.length > 1 ? ' · ' + (list.length-1) + ' more' : ''), checklist:list });
     }
 
+    for (const check of coordinationChecks(state, project, today, moves)) {
+      if (!enabled(check.group)) continue;
+      projectTask({
+        id:check.group + '/' + check.key + '/' + check.date, category:'Coordination', eventDate:check.date,
+        title:check.title, detail:check.detail, tab:check.destination, moveDayView:check.view,
+        critical:check.date <= tomorrow(today), due:shiftDate(check.date,-settings.leadDays),
+      });
+    }
+    const hours = projectHours(project);
+    if (enabled('hours') && (hours.scheduledOver || hours.loggedOver)) {
+      const excess = [
+        hours.scheduledOver && hours.scheduledOver + ' h over on the published schedule',
+        hours.loggedOver && hours.loggedOver + ' h over in logged time',
+      ].filter(Boolean);
+      projectTask({id:'hours/' + [hours.budget, hours.scheduledOver, hours.loggedOver].join('/'),
+        title:'Review hours over budget', detail:excess.join(' · '), category:'Hours', tab:'plan', due:today});
+    }
+
     if (expected && expected >= today) {
       const due = shiftDate(expected,-settings.leadDays);
       if (enabled('readiness')) {
@@ -125,7 +147,7 @@ export function buildAutomations(state: AppState, today: string): TaskWithStatus
           inputs.moveType !== 'Inbound' && !inputs.originAddress?.trim() && 'origin',
           !inputs.destinationAddress?.trim() && 'destination',
           inputs.community?.trim() && !inputs.roomNumber?.trim() && 'room or apartment',
-          !moveContacts(project,state.crmContacts).some(c=>c.phones.length) && 'a contact phone',
+          !moveContacts(project,state.crmContacts,state.communityGroups,state.crmRelationships).some(c=>c.phones.some(p => phoneHref(p.number))) && 'a project contact phone',
         ].filter(Boolean);
         if (missing.length) projectTask({ id:'details/'+expected, category:'Preparation', due, tab:'inputs',
           title:'Check move details', detail:'Missing ' + missing.join(', '), critical:expected <= tomorrow(today) });
@@ -164,11 +186,9 @@ export function buildAutomations(state: AppState, today: string): TaskWithStatus
     // An isolated consultation isn't evidence that the job has finished.
     const cleanout = schedule?.days.some(d => d.entries.some(e => e.phaseId === 'phase-6'));
     if (enabled('closeout') && last && last < today && (finalMove || (cleanout && (!target || target <= today)))) {
-      const workers = new Set(schedule!.days.flatMap(d=>d.entries.map(e=>e.assignedMember).filter(Boolean)));
-      for (const row of inputs.loggedHours ?? []) workers.delete(row.memberId);
       const warnings = [
         remaining.length && remaining.length + ' open checklist items',
-        workers.size && workers.size + ' crew members without logged hours',
+        hours.missing && hours.missing + ' crew members without logged hours',
         state.scheduleDrafts[id] && 'unpublished schedule edits on this device',
       ].filter(Boolean);
       projectTask({id:'closeout/'+last, category:'Wrap-up', title:'Review project completion', due:shiftDate(last,1),

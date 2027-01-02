@@ -1,5 +1,6 @@
 import { teamDifferences } from '../lib/teamComparison';
 import type { TeamMember } from '../types';
+import { RecoveryCenter } from './RecoveryCenter';
 import { ProjectBackup } from './ProjectBackup';
 import { useEffect, useState } from 'react';
 import { useSync, syncSummary } from '../lib/sync/useSync';
@@ -61,6 +62,7 @@ export function SyncPanel() {
         )}
       </div>
 
+      <RecoveryCenter />
       <ProjectBackup />
 
       {state.conflicts.length > 0 && (

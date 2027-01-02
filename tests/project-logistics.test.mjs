@@ -11,6 +11,7 @@ const { outputFiles } = await build({
 });
 const {
   changeRow, contractorPeople, moveContractors, orderedStops, phoneHref, reorderStop,
+  contractorAfterEdit, contractorConfirmed, setContractorConfirmation,
   mergeInputDraft, mergeScheduleDraft, planningInputsChanged, workingScheduleState,
 } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].text + '\n//# sourceURL=project-logistics.mjs').toString('base64'));
 
@@ -135,4 +136,114 @@ test('logistics survive input edits and private draft publication without changi
   assert.deepEqual(published.inputs, current.inputs);
   assert.deepEqual(published.documents, current.documents);
   assert.deepEqual(current, snapshot);
+});
+
+const times = { am: '08:00', pm: '13:00' };
+const bookingProject = () => ({
+  id: 'test', inputs: { status: 'active', contractors: structuredClone([movers, tv]) },
+  schedule: { days: [day, later].map(date => ({ date, entries: [
+    { phaseId: 'phase-5-1', shift: 'Full Day', hours: 9 },
+    { phaseId: 'phase-5-2', shift: 'PM', hours: 4 },
+  ] })) },
+});
+
+test('only explicit confirmation sets a timestamp, undo clears it, and stale decisions are rejected', () => {
+  const p = bookingProject();
+  const before = structuredClone(p);
+  assert.ok(!contractorConfirmed(movers, p, times));
+  const forged = { ...movers, confirmedAt: '2027-01-01T15:30:00Z', confirmedSchedule: '[]' };
+  assert.deepEqual(contractorAfterEdit(undefined, forged), movers);
+  assert.deepEqual(contractorAfterEdit(movers, forged), movers);
+  const [confirmed, other] = setContractorConfirmation(p, movers, true, times);
+  assert.equal(confirmed.confirmedAt, new Date(confirmed.confirmedAt).toISOString());
+  assert.ok(contractorConfirmed(confirmed, p, times));
+  assert.deepEqual(p, before);
+  assert.deepEqual(other, tv);
+  p.inputs.contractors = [confirmed, tv];
+  assert.deepEqual(setContractorConfirmation(p, confirmed, true, times), [confirmed, tv]);
+  assert.throws(() => setContractorConfirmation(p, movers, true, times), /changed/);
+  assert.deepEqual(setContractorConfirmation(p, confirmed, false, times), [movers, tv]);
+  p.inputs.contractors = [tv];
+  assert.throws(() => setContractorConfirmation(p, confirmed, false, times), /changed/);
+});
+
+test('one service covers its exact booking, independent of other services from the same company', () => {
+  const p = bookingProject();
+  const other = { ...movers, id: 'separate', date: day, time: '8 am' };
+  p.inputs.contractors.push(other);
+  const result = setContractorConfirmation(p, other, true, times);
+  assert.deepEqual(result.slice(0, 2), [movers, tv]);
+  assert.equal(result[2].confirmedSchedule, undefined);
+  p.schedule.days = [];
+  assert.ok(contractorConfirmed(result[2], p, times));
+  for (const confirmedAt of [undefined, 'bad', '2027-01-05', '2027-02-31T12:00:00Z']) {
+    assert.ok(!contractorConfirmed({ ...result[2], confirmedAt }, p, times));
+  }
+});
+
+test('all-day confirmations follow published dates and time windows, ignoring crew and sort order', () => {
+  const p = bookingProject();
+  const [row] = setContractorConfirmation(p, movers, true, times);
+  p.inputs.contractors[0] = row;
+  const current = () => contractorConfirmed(row, p, times);
+  p.schedule.days.reverse();
+  const visit = p.schedule.days[0];
+  visit.entries.reverse();
+  visit.entries.push({ ...visit.entries[0], assignedMember: 'extra', shiftId: 'separate' });
+  visit.entries.push({ phaseId: 'phase-6', shift: 'AM', hours: 2 });
+  assert.ok(current());
+  assert.ok(!contractorConfirmed(row, p, { ...times, am: '08:30' }));
+  p.inputs.shiftStartTimes = [{ date: visit.date, phaseId: 'phase-5-1', time: '07:00' }];
+  assert.ok(!current());
+  p.inputs.shiftStartTimes = [];
+  visit.entries[1].hours = 6;
+  assert.ok(!current());
+  visit.entries[1].hours = 9;
+  assert.ok(current());
+  visit.date = '2027-01-23';
+  assert.ok(!current());
+  const [renewed] = setContractorConfirmation(p, row, true, times);
+  assert.ok(contractorConfirmed(renewed, p, times));
+  assert.notEqual(renewed.confirmedSchedule, row.confirmedSchedule);
+  p.schedule.days.pop();
+  assert.ok(!contractorConfirmed(renewed, p, times));
+});
+
+test('material booking edits clear confirmation while notes, harmless formatting and contact ordering retain it', () => {
+  const p = bookingProject();
+  const [row] = setContractorConfirmation(p, movers, true, times);
+  const changed = (edit) => {
+    const next = structuredClone(row);
+    edit(next);
+    return contractorAfterEdit(row, next);
+  };
+  for (const edit of [
+    c => c.company = 'Other Movers', c => c.service = 'Crating', c => c.date = day, c => c.time = '9 am',
+    c => c.contacts.shift(), c => c.contacts[1].crmId = 'new-link', c => c.contacts[2].role = 'Manager',
+    c => c.contacts[0].details.workPhone = '757-555-0101 x 3', c => c.contacts[0].details.name = 'Someone',
+    c => c.contacts[0].primary = true, c => c.contacts[2].details.email = 'new@example.test',
+  ]) {
+    const next = changed(edit);
+    assert.equal(next.confirmedAt, undefined);
+    assert.equal(next.confirmedSchedule, undefined);
+  }
+  const kept = changed(c => {
+    c.notes = 'Ask for directions';
+    c.contacts[0].details.workPhone = '(757) 555-0101';
+    c.contacts.reverse();
+    c.company = '  FAST  Movers  ';
+  });
+  assert.equal(kept.confirmedAt, row.confirmedAt);
+  assert.ok(contractorConfirmed(kept, p, times));
+});
+
+test('a linked Do not contact flag hides contractor numbers, email, and tap actions only for that contact', () => {
+  const people = contractorPeople(movers, [office], [{ id: office.id, status: 'Do not contact' }]);
+  const blocked = people.find(p => p.id === 'office');
+  assert.equal(blocked.blocked, true);
+  assert.deepEqual(blocked.phones, []);
+  assert.deepEqual(blocked.manual, []);
+  assert.equal(blocked.email, '');
+  assert.equal(blocked.mailto, undefined);
+  assert.ok(people.find(p => p.id === 'driver').phones.length);
 });

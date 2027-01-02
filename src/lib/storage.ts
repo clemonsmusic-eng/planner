@@ -1,4 +1,6 @@
-import { plannerStorage } from './durableStorage';
+import { flushStorage, plannerStorage } from './durableStorage';
+import type { MergeSource } from './crmMerge';
+import { equal } from './sameStoredValue';
 import { DEFAULT_PASSCODES, type AccessLevel, type Passcodes } from './access';
 import { normalizeSettings } from './automationSettings';
 import type { CommunityGroup, AutomationSettings, AutomationRecord, CrmRelationship, CrmContact, Project, TeamMember, PhaseTemplate, ListCategory, RoleType, MemberPhaseRole, AuctionAppSettings, ChecklistTemplateSection, SupplyItem, ShiftTimeSettings, ServiceCategory } from '../types';
@@ -688,4 +690,32 @@ export function saveAutomationRecords(value: AutomationRecord[]) {
 export function saveAutomationSettings(value: AutomationSettings) {
   saveAutomationSettingsLocal(value);
   observer?.('appSettings', value);
+}
+
+/** Standalone builds have no transaction RPC. Refuse stale previews from
+ * another tab and roll back completed writes on blocked storage or quota. */
+export function storeLocalCrmMerge(before: MergeSource, after: MergeSource) {
+  flushStorage();
+  if (!equal(before.crmContacts, loadCrmContacts()) || !equal(before.projects, loadProjects()) ||
+      !equal(before.crmRelationships, loadCrmRelationships()) || !equal(before.communityGroups, loadCommunityGroups())) {
+    throw new Error('Another window changed the records. Reload before merging.');
+  }
+  const writes = [
+    [STORAGE_KEY_PROJECTS, after.projects], [COMMUNITY_GROUPS, after.communityGroups],
+    [CRM_HISTORY, after.crmRelationships], [STORAGE_KEY_CRM, after.crmContacts],
+  ] as const;
+  const done: [string, string | null][] = [];
+  try {
+    for (const [key, rows] of writes) {
+      const original = localStorage.getItem(key);
+      localStorage.setItem(key, JSON.stringify(rows));
+      done.unshift([key, original]);
+    }
+  } catch {
+    for (const [key, value] of done) {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+    throw new Error('Unable to save the merge on this device. Check storage permissions and available space.');
+  }
 }

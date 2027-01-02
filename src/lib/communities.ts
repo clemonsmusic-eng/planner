@@ -50,11 +50,28 @@ export function projectCommunity(inputs: Pick<ProjectInputs,'community'|'contact
   return linked.length === 1 ? linked[0] : undefined;
 }
 
+export const ruleFields = {
+  elevator: { label: 'Elevator reservations', example: 'Reserve the service elevator 48 hours in advance' },
+  insurance: { label: 'Insurance requirements', example: 'Certificate holder and coverage requirements' },
+  loadingDock: { label: 'Loading dock', example: 'Entrance, truck size limits and access instructions' },
+  hours: { label: 'Permitted move hours', example: 'Monday–Friday, 9 am–4 pm' },
+} as const;
+export const ruleKeys = Object.keys(ruleFields) as (keyof typeof ruleFields)[];
+export function cleanMoveRules(rules: CommunityGroup['moveRules']): CommunityGroup['moveRules'] {
+  const result: NonNullable<CommunityGroup['moveRules']> = {};
+  for (const key of ruleKeys) {
+    const text = rules?.[key];
+    if (typeof text === 'string' && text.trim()) result[key] = text.trim();
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
 export function communityGroupFromRow(id: string, raw: unknown): CommunityGroup {
   const value = raw as Partial<CommunityGroup> | null;
   const members = Array.isArray(value?.members) ? value.members.filter(m =>
     typeof m?.contactId === 'string' && typeof m.role === 'string') : [];
   const excludedIds = Array.isArray(value?.excludedIds) ? value.excludedIds.filter(x => typeof x === 'string' && x !== id) : [];
   const coordinatorId = typeof value?.coordinatorId === 'string' ? value.coordinatorId : undefined;
-  return { id, members, excludedIds, coordinatorId };
+  const moveRules = cleanMoveRules(value?.moveRules);
+  return { id, members, excludedIds, coordinatorId, ...(moveRules ? {moveRules} : {}) };
 }

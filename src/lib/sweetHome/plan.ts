@@ -10,6 +10,7 @@ export type Drawing =
 
 export interface Piece extends Point {
   sourceId?: string;
+  positionKnown?: boolean;
   light?: boolean;
   name: string;
   angle: number;
@@ -186,6 +187,7 @@ export function decodePlan(bytes: Uint8Array): Plan {
       const opening = tag === 'doorOrWindow' || String(f.doorOrWindow) === 'true';
       floor.pieces.push({
         sourceId: text(f.id) || undefined, light: tag === 'light',
+        positionKnown: Number.isFinite(num(f.x, NaN)) && Number.isFinite(num(f.y, NaN)),
         ...xy(f.x, f.y), width, depth, height: num(f.height), angle: num(f.angle), opening,
         planWidth: Math.max(1, num(f.widthInPlan, width)), planDepth: Math.max(1, num(f.depthInPlan, depth)),
         name: text(f.name) || (opening ? 'Door or window' : 'Furniture'),

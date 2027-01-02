@@ -429,6 +429,8 @@ export interface AutomationSettings {
 }
 
 export interface CommunityGroup {
+  /** Standing building requirements. Reservations for a specific job stay on its checklist. */
+  moveRules?: Partial<Record<'elevator' | 'insurance' | 'loadingDock' | 'hours', string>>;
   /** The id of the CRM community, independent of its display name. */
   id: string;
   coordinatorId?: string;
@@ -491,6 +493,9 @@ export interface ProjectContractor {
   date?: string;
   time?: string;
   notes?: string;
+  /** Explicit service confirmation for this booking, including all dates if date is blank. */
+  confirmedAt?: string;
+  confirmedSchedule?: string;
   contacts: ContractorContact[];
 }
 
@@ -595,6 +600,8 @@ export interface ProjectChecklist {
 
 export const INVENTORY_CATEGORIES = ['furniture', 'pictures', 'lamps', 'rugs'] as const;
 export type InventoryCategory = typeof INVENTORY_CATEGORIES[number];
+export const DISPOSITIONS = ['Moving', 'Donating', 'Auctioning', 'Disposing', 'Family pickup'] as const;
+export const TRACKING_STATES = ['Packed', 'Loaded', 'Placed', 'Released'] as const;
 
 /**
  * One row of the Project Inventory sheet. Columns mirror the printed form:
@@ -603,6 +610,9 @@ export type InventoryCategory = typeof INVENTORY_CATEGORIES[number];
  */
 export interface InventoryItem {
   id: string;
+  disposition?: typeof DISPOSITIONS[number];
+  trackingStatus?: typeof TRACKING_STATES[number];
+  trackedAt?: string;
   /** Identifies a piece across revisions of an attached floor plan. */
   planKey?: string;
   planOrder?: number;
@@ -643,6 +653,8 @@ export type PhotoFolder = (typeof PHOTO_FOLDERS)[number];
  */
 export interface ProjectFile {
   id: string;
+  /** Photos attached to an inventory item share its stable physical identity. */
+  inventoryItemId?: string;
   name: string;
   type: string;
   size: number;
@@ -671,6 +683,7 @@ export interface SupplyUsage {
 }
 
 export interface ProjectDocuments {
+  roomDimensions?: { name: string; width: string; depth: string }[];
   /** Original storage key retained for the Initial inventory. */
   furniture: InventoryItem[];
   /** An empty saved Final is distinct from a Final that hasn't been started. */
@@ -751,6 +764,10 @@ export interface AppState {
   crmCommunityId?: string;
   crmContactId?: string;
   moveDayDate?: string;
+  moveDayView?: 'contacts' | 'brief' | 'tasks';
+  automationProjectId?: string;
+  automationWrapUp?: boolean;
+  automationView?: 'due' | 'upcoming' | 'snoozed' | 'done';
   staffingDate?: string;
   communityGroups: CommunityGroup[];
   crmRelationships: CrmRelationship[];

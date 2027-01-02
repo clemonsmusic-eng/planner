@@ -12,9 +12,16 @@ export interface PlanEntry {
   height: string;
   destination?: string;
   light?: boolean;
+  /** Transient inspection data. Never persist room geometry on inventory items. */
+  placement?: {
+    status: 'inside' | 'outside' | 'crosses' | 'unknown';
+    room?: string;
+    width?: string;
+    depth?: string;
+  };
 }
 
-function categoryFor(piece: PlanEntry): InventoryCategory {
+export function categoryFor(piece: PlanEntry): InventoryCategory {
   if (piece.light || /\b(lamps?|lights?|chandelier|sconce|l\d+)\b/i.test(piece.item)) return 'lamps';
   if (/\b(rugs?|carpets?|r\d+)\b/i.test(piece.item)) return 'rugs';
   if (/\b(pictures?|paintings?|print|artwork|wall art|photos?|p\d+)\b/i.test(piece.item)) return 'pictures';
@@ -53,6 +60,16 @@ export function restoreFinalRows(final: FinalInventory, ids: Set<string>): Final
 
 const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
+export function keyedPieces(pieces: PlanEntry[]) {
+  const occurrences = new Map<string, number>();
+  return pieces.map(piece => {
+    const base = piece.key ? 'id:' + piece.key : 'name:' + normalized(piece.item);
+    const count = (occurrences.get(base) ?? 0) + 1;
+    occurrences.set(base, count);
+    return { piece, planKey: JSON.stringify([base, count]) };
+  });
+}
+
 /** Match repeated names one-to-one. Stable Sweet Home IDs take precedence. */
 function byName(rows: InventoryItem[]) {
   const index = new Map<string, InventoryItem[]>();
@@ -74,14 +91,7 @@ export function mirrorPlan(docs: ProjectDocuments, file: ProjectFile, pieces: Pl
   const removed = new Set(old?.removed?.map(row => row.id));
   const previous = [...(old?.items ?? []), ...(old?.removed ?? [])];
   const byKey = new Map(previous.filter(r => r.planKey).map(r => [r.planKey, r]));
-  const occurrences = new Map<string, number>();
-  const entries = pieces.map(piece => {
-    const base = piece.key ? 'id:' + piece.key : 'name:' + normalized(piece.item);
-    const count = (occurrences.get(base) ?? 0) + 1;
-    occurrences.set(base, count);
-    const planKey = JSON.stringify([base, count]);
-    return { piece, planKey, match: byKey.get(planKey) };
-  });
+  const entries = keyedPieces(pieces).map(({ piece, planKey }) => ({ piece, planKey, match: byKey.get(planKey) }));
   // A newly added chair must never steal a later chair's ID or exclusion.
   const reserved = new Set(previous.map(row => row.initialItemId));
   const existingIds = new Set(previous.map(row => row.id));
@@ -95,6 +105,8 @@ export function mirrorPlan(docs: ProjectDocuments, file: ProjectFile, pieces: Pl
     const row = prior ?? original;
     const id = 'plan-' + file.id + '-' + planOrder;
     return {
+      // Carry the human-entered tracking data with the same physical item.
+      ...row,
       id: prior?.id ?? (existingIds.has(id) ? 'plan-' + crypto.randomUUID() : id),
       planKey, planOrder,
       initialItemId: prior?.initialItemId ?? original?.id,

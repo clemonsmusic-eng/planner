@@ -184,8 +184,9 @@ export function buildTablePdf(options: PdfTableOptions): Blob {
     ops.push('BT /F2 15 Tf 0.07 0.28 0.25 rg');
     ops.push(`1 0 0 1 ${margin} ${y - 12} Tm (${pdfString(options.title)}) Tj`);
     ops.push('ET');
-    const right = pageW - margin - textWidth(page.label, 12, true);
-    ops.push(`BT /F2 12 Tf 0.07 0.28 0.25 rg 1 0 0 1 ${right} ${y - 12} Tm (${pdfString(page.label)}) Tj ET`);
+    const heading = wrap(page.label, Math.max(100,printable - textWidth(options.title, 15, true) - 20),12,true,1)[0];
+    const right = pageW - margin - textWidth(heading, 12, true);
+    ops.push(`BT /F2 12 Tf 0.07 0.28 0.25 rg 1 0 0 1 ${right} ${y - 12} Tm (${pdfString(heading)}) Tj ET`);
     y -= options.subtitle ? 28 : 30;
 
     if (options.subtitle) {
@@ -553,4 +554,50 @@ export function buildDocumentPdf(doc: DocumentModel): Blob {
   });
 
   return assemblePdf(contents, pageW, pageH);
+}
+
+/** Two columns of five cut-apart labels on US Letter. Vector paths and a
+ * four-module quiet zone preserve QR readability at printer resolution. */
+export function buildLabelsPdf(labels: { code:string; item:string; route:string; note:string }[],
+  matrixFor: (code:string) => boolean[][]) {
+  const pages: string[] = [];
+  for (let offset = 0; offset < labels.length; offset += 10) {
+    const ops: string[] = [];
+    labels.slice(offset,offset + 10).forEach((label,index) => {
+      const left = 24 + (index % 2) * 282;
+      const bottom = 768 - (1 + Math.floor(index / 2)) * 148;
+      ops.push('q 0.6 0.68 0.66 RG 0.45 w ' + left + ' ' + bottom + ' 282 148 re S Q');
+      const matrix = matrixFor(label.code);
+      const scale = (112 / (matrix.length + 8)).toFixed(6);
+      ops.push('q 0 0 0 rg ' + scale + ' 0 0 ' + scale + ' ' + (left + 3) + ' ' + (bottom + 18) + ' cm');
+      matrix.forEach((line,y) => {
+        for (let x = 0; x < line.length; x++) {
+          if (!line[x]) continue;
+          const start = x;
+          while (line[x+1]) x++;
+          ops.push((start+4) + ' ' + (line.length+3-y) + ' ' + (x-start+1) + ' 1 re');
+        }
+      });
+      ops.push('f Q');
+      const x = left + 120;
+      ops.push(drawText('SMOOTH TRANSITIONS',x,bottom+124,8,true,INK));
+      ops.push(drawText(label.code,x,bottom+105,12,true,BODY));
+      const lines = (value:string,top:number,size:number,bold:boolean) => {
+        const parts = wrap(value,150,size,bold,Infinity);
+        const first = parts[0] || '';
+        const second = parts.slice(1).join(' ');
+        ops.push(drawText(wrap(first,150,size,bold,1)[0],x,bottom+top,size,bold,BODY));
+        if (second) {
+          let part = second;
+          while (part && textWidth(part,size,bold) > 147) part = part.slice(0,-1);
+          ops.push(drawText(wrap(part === second ? part : part + '...',150,size,bold,1)[0],x,bottom+top-size-2,size,bold,BODY));
+        }
+      };
+      lines(label.item,86,11,true);
+      lines(label.route,53,10,false);
+      ops.push(drawText(label.note,x,bottom+16,10,true,INK));
+    });
+    pages.push(ops.join('\n'));
+  }
+  return assemblePdf(pages,612,792);
 }

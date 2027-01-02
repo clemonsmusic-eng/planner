@@ -157,14 +157,16 @@ export async function getFile(id: string, projectId?: string): Promise<Blob | nu
   return data;
 }
 
-export async function deleteFile(id: string, projectId?: string): Promise<void> {
+// Saved versions retain the original storage keys. Only discard a remote
+// upload when it never became a project attachment.
+export async function deleteFile(id: string, projectId?: string, unpublished = false): Promise<void> {
   try {
     await tx('readwrite', (s) => s.delete(id));
   } catch {
     // A missing blob is not worth failing the delete of its metadata over.
   }
   markUploaded(id, false);
-  if (!supabase || !projectId) return;
+  if (!unpublished || !supabase || !projectId) return;
   await supabase.storage.from(BUCKET).remove([pathFor(projectId, id)]).catch(() => {});
 }
 

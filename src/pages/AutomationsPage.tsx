@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../store/AppContext';
+import { ProjectCloseout } from '../components/ProjectCloseout';
 import { AutomationRules } from '../components/AutomationRules';
 import { OutreachDialog } from '../components/OutreachDialog';
 import { shiftDate, type TaskWithStatus } from '../lib/automations';
@@ -44,6 +45,7 @@ function TaskRow({ task, today, compose, notify }: {
 }) {
   const { state, dispatch, canEditProject, toggleChecklistItem, saveCrmRelationship, saveAutomationRecord } = useApp();
   const [snoozing, setSnoozing] = useState(false);
+  const [review, setReview] = useState(false);
   const admin = state.access.level === 'admin';
   const project = state.projects.find(p => p.id === task.projectId);
   const editable = project ? canEditProject(project) : admin;
@@ -58,7 +60,7 @@ function TaskRow({ task, today, compose, notify }: {
     if (task.projectId) dispatch({ type: 'SET_ACTIVE_PROJECT', id: task.projectId });
     dispatch({ type: 'SET_ACTIVE_TAB', tab: task.tab, crmContactId: task.contactId,
       staffingDate: task.tab === 'staffing' ? task.eventDate : undefined,
-      moveDayDate: task.tab === 'move-day' ? task.eventDate : undefined });
+      moveDayDate: task.tab === 'move-day' ? task.eventDate : undefined, moveDayView: task.moveDayView });
   }
   function save(status: AutomationRecord['status'], until?: string) {
     if (!editable) return;
@@ -74,15 +76,6 @@ function TaskRow({ task, today, compose, notify }: {
       notify(status === 'done' ? 'Marked done.' : until ? 'Snoozed until ' + dayLabel(until) + '.' : 'Reminder reopened.');
     }
   }
-  function complete() {
-    if (!admin || !project || !task.closeout || !task.eventDate || hasDraft) return;
-    if (!window.confirm('Complete ' + task.subject + ' with the date ' + dayLabel(task.eventDate) + '?\n\n' + task.detail +
-      '\n\nThis archives the project and lists it under Completed. Your plan and files are retained.')) return;
-    dispatch({ type: 'REPLACE_PROJECT', project: { ...project, updatedAt: new Date().toISOString(),
-      inputs: { ...project.inputs, status: 'archived', completedMoveDate: task.eventDate } } });
-    notify(task.subject + ' is now in Completed Projects.');
-  }
-
   return (
     <li className={'bg-white px-3 sm:px-5 py-3 sm:py-4 [overflow-wrap:anywhere] ' + (task.critical ? 'border-l-4 border-rose-500' : '')}>
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -103,11 +96,15 @@ function TaskRow({ task, today, compose, notify }: {
           {active && editable && !task.critical && <button className={action} aria-expanded={snoozing}
             onClick={() => setSnoozing(!snoozing)}>Snooze</button>}
           {!active && editable && <button className={action} onClick={() => save('open')}>{later ? 'Unsnooze' : 'Reopen'}</button>}
-          {active && task.closeout && admin && !hasDraft && <button className={action} onClick={complete}>Complete project</button>}
+          {active && task.closeout && project && task.eventDate && <button className={action} onClick={() => setReview(true)}>Review completion</button>}
           {active && task.closeout && admin && hasDraft && <span className="text-xs">Review the schedule draft first.</span>}
           {!editable && <span className="text-xs text-ios-gray-600">View only</span>}
         </div>
       </div>
+      {review && active && task.closeout && project && task.eventDate && (
+        <ProjectCloseout project={project} date={task.eventDate} today={today} close={() => setReview(false)}
+          completed={() => { setReview(false); notify(task.subject + ' is now in Completed Projects.'); }} />
+      )}
       {active && task.checklist && project && <details className="mt-2 text-sm">
         <summary className="py-2 font-medium text-teal-800 cursor-pointer">Review checklist ({task.checklist.length})</summary>
         {task.checklist.map(item => (
@@ -128,10 +125,10 @@ export function AutomationsPage() {
   const { tasks, today } = useAutomations();
   const admin = state.access.level === 'admin';
   const connection = useSync();
-  const [view, setView] = useState<View>('due');
+  const [view, setView] = useState<View>(state.automationView ?? 'due');
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('');
-  const [projectId, setProjectId] = useState('');
+  const [category, setCategory] = useState(state.automationWrapUp ? 'Wrap-up' : '');
+  const [projectId, setProjectId] = useState(state.automationProjectId ?? '');
   const [rules, setRules] = useState(false);
   const [outreachId, setOutreachId] = useState('');
   const [notice, setNotice] = useState('');
@@ -144,7 +141,7 @@ export function AutomationsPage() {
     && (!term || [t.subject,t.title,t.detail,t.category].join(' ').toLowerCase().includes(term)));
   const visible = filtered.filter(t => viewFor(t, today) === view);
   if (view === 'snoozed') visible.sort((a,b) => a.until!.localeCompare(b.until!));
-  const urgent = filtered.filter(t => t.critical).length;
+  const urgent = filtered.filter(t => t.status === 'open' && t.critical).length;
   const overdue = filtered.filter(t => t.status === 'open' && t.due < today).length;
   const reset = () => { setCategory(''); setQuery(''); setProjectId(''); };
   const filters = !!(query || category || projectId);

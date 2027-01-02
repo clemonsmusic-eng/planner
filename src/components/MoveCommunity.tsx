@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useApp } from '../store/AppContext';
 import { communityMembers, communityName, projectCommunity } from '../lib/communities';
 import { phoneHref } from '../lib/projectLogistics';
+import { MoveRequirements } from './MoveRequirements';
 import { CommunityDirectory } from './CommunityDirectory';
 import type { Project } from '../types';
 
@@ -64,6 +65,7 @@ export function MoveCommunity({ project }: { project: Project }) {
           {others.map(m => <li key={m.contact.id} className="py-3"><Person member={m} blocked={blocked.has(m.contact.id)} /></li>)}
         </ul>
       </details>}
+      <MoveRequirements rules={group?.moveRules} />
       {admin && editing && <CommunityDirectory initialId={community.id} close={() => setEditing(false)} />}
     </section>
   );

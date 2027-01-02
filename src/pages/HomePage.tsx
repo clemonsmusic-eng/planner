@@ -1,3 +1,6 @@
+import { SyncNotice } from '../components/SyncNotice';
+import { ProjectDashboard } from '../components/ProjectDashboard';
+import { PlannerSearch } from '../components/PlannerSearch';
 import { useApp } from '../store/AppContext';
 import { Card } from '../components/Card';
 import type { Project, ProjectStatus } from '../types';
@@ -56,6 +59,8 @@ export function HomePage() {
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto px-4 py-4 lg:pt-6 space-y-6">
+        <PlannerSearch />
+        <SyncNotice />
         {(moves.length > 0 || showAutomations) && (
           <section>
             <h2 className="text-sm font-bold text-ios-gray-500 uppercase tracking-wider mb-2">
@@ -108,8 +113,9 @@ export function HomePage() {
             </div>
           </section>
         )}
+        {showAutomations && <ProjectDashboard tasks={tasks} today={today} />}
         {/* Recent Active Projects */}
-        {(!moves.length || recentActive.length > 0) && <div>
+        {!showAutomations && (!moves.length || recentActive.length > 0) && <div>
           <h2 className="text-sm font-bold text-ios-gray-500 uppercase tracking-wider mb-2">
             Recent Active Projects
           </h2>

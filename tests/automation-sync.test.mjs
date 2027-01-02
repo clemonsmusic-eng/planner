@@ -226,3 +226,19 @@ test('a community coordinator syncs by community, with independent edits and sta
   assert.equal(phone.loadCommunityGroups().find(g=>g.id==='west').coordinatorId,'c4');
   assert.equal(db.tables.app_settings.find(r=>r.key==='community_group/west').value.coordinatorId,'c3');
 });
+
+test('a stale device cannot silently recreate a contact removed by an admin merge', async () => {
+  const db = database();
+  db.tables.crm_contacts.push({id:'retired', name:'Example', updated_at:'v0', created_at:'2026-01-01'});
+  const deviceA = await device(db);
+  const [retired] = deviceA.loadCrmContacts();
+  deviceA.saveCrmContacts([{ ...retired, name:'Changed offline' }]);
+  db.tables.crm_contacts.splice(0,1);
+  await deviceA.sync();
+  const state = deviceA.getSyncState();
+  assert.equal(state.phase, 'conflict', state.errorDetail);
+  assert.equal(state.conflicts[0].theirs, null);
+  assert.equal(state.conflicts[0].mine.name, 'Changed offline');
+  assert.equal(db.tables.crm_contacts.length, 0);
+  assert.equal(deviceA.readOutbox().length, 1);
+});

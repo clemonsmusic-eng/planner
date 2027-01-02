@@ -1,3 +1,4 @@
+import { SyncNotice } from '../components/SyncNotice';
 import { MoveCommunity } from '../components/MoveCommunity';
 import { projectCommunity } from '../lib/communities';
 import { ProjectLogistics, ContractorShortcuts } from '../components/ProjectLogistics';
@@ -76,7 +77,7 @@ function Crew({ visit, manager }: { visit: MoveVisit; manager: boolean }) {
 
 function Contacts({ project }: { project: Project }) {
   const { state } = useApp();
-  const contacts = moveContacts(project, state.crmContacts, state.communityGroups);
+  const contacts = moveContacts(project, state.crmContacts, state.communityGroups, state.crmRelationships);
   if (!contacts.length && projectCommunity(project.inputs, state.crmContacts)) return null;
   return (
     <section className={panel}>
@@ -91,7 +92,7 @@ function Contacts({ project }: { project: Project }) {
               aria-label={'Call ' + (c.name || c.company) + ' ' + p.label + ' ' + p.number}>
               <Icon name="call" /><span className="min-w-0 break-words">{p.label} · {p.number}</span>
             </a>)}
-          </div> : <p className="text-xs mt-2 text-ios-gray-500">No phone number</p>}
+          </div> : <p className="text-xs mt-2 text-ios-gray-500">{c.restricted ? 'Do not contact' : 'No phone number'}</p>}
         </div>
       ))}
     </section>
@@ -134,7 +135,7 @@ function MoveBrief({ visit, open }: { visit: MoveVisit; open: (tab: TabName) => 
   const docs = normalizeDocuments(project.documents);
   const tasks = useMemo(() => manager ? moveTasks(project, state.checklistTemplate, date) : null,
     [manager, project, date, state.checklistTemplate]);
-  const [view, setView] = useState<'brief' | 'tasks' | 'contacts'>('brief');
+  const [view, setView] = useState<'brief' | 'tasks' | 'contacts'>(manager && state.activeProjectId === project.id && state.moveDayDate === date ? (state.moveDayView ?? 'brief') : 'brief');
   const [report, setReport] = useState(false);
   const [logged, setLogged] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -171,6 +172,7 @@ function MoveBrief({ visit, open }: { visit: MoveVisit; open: (tab: TabName) => 
         </div>
       )}
       <div ref={body} className="flex-1 overflow-y-auto p-3 space-y-3 lg:p-5">
+        <SyncNotice />
         {(!manager || view === 'brief') && (
           <>
             <div className="flex items-center justify-between gap-2 flex-wrap">

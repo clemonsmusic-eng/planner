@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../store/AppContext';
+import { InventoryPrintSheet } from '../components/InventoryPrintSheet';
+import { InventoryComparison } from '../components/InventoryComparison';
+import { InventoryTracking } from '../components/InventoryTracking';
+import { inventoryNumber,physicalId } from '../lib/inventoryTracking';
+import { can } from '../lib/access';
 import { Card } from '../components/Card';
 import { ConfirmSheet } from '../components/ConfirmSheet';
 import { ProjectDocHeader, NoProjectState } from '../components/ProjectDocHeader';
@@ -21,7 +26,7 @@ type Field = keyof typeof fieldNames;
 const fields = Object.keys(fieldNames) as Field[];
 
 export function ProjectInventoryPage() {
-  const { state, activeProject, updateDocuments, dispatch } = useApp();
+  const { state, activeProject, updateDocuments, dispatch, canEditProject } = useApp();
   const wide = useIsWideLayout();
   const [version, setVersion] = useState<InventoryVersion>('Initial');
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -29,6 +34,11 @@ export function ProjectInventoryPage() {
   const [category, setCategory] = useState<InventoryCategory>('furniture');
   const [expanded, setExpanded] = useState<string>();
   const [wishlistOnly, setWishlistOnly] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [focusItem, setFocusItem] = useState<string>();
+  const [trackingId,setTrackingId] = useState<string>();
+  const [printOpen,setPrintOpen] = useState(false);
+  const [query,setQuery] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -46,11 +56,22 @@ export function ProjectInventoryPage() {
   // A single Sweet Home file can supply a live view without modifying the
   // project on navigation. Save a snapshot on the first intentional edit.
   const auto = usePlanInventory(activeProject, isFinal && !docs.finalInventory && native.length === 1 ? native[0] : undefined);
+  useEffect(() => {
+    if (!focusItem || auto.loading) return;
+    const frame = requestAnimationFrame(() => {
+      const input = document.getElementById('inventory-item-' + focusItem);
+      input?.focus({ preventScroll:true });
+      input?.scrollIntoView({ block:'center', inline:'nearest' });
+      setFocusItem(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusItem, auto.loading]);
   if (!activeProject) {
     return <NoProjectState title="Project Inventory" message="Pick a project to see its inventory." />;
   }
 
   const projectId = activeProject.id;
+  const editable = can(state.access.level,'editDocuments') && canEditProject(activeProject);
   const locations = state.lists.find(l => l.id === 'locations')?.items ?? [];
   const final = docs.finalInventory ?? auto.inventory;
   const items = isFinal ? final?.items ?? [] : docs.furniture;
@@ -58,13 +79,28 @@ export function ProjectInventoryPage() {
   const source = final?.source;
   const attached = plans.findIndex(p => p.id === source?.id);
   const newer = attached >= 0 && attached < plans.length - 1;
-  const { sheets } = prepareInventory(items, wishlistOnly);
+  const preview = isFinal && !!auto.inventory && !docs.finalInventory;
+  const tracking = items.find(row => row.id === trackingId);
+  const photoCounts = new Map<string,number>();
+  for (const photo of docs.photos.Inventory ?? []) {
+    const key = photo.inventoryItemId;
+    if (key) photoCounts.set(key,(photoCounts.get(key) ?? 0) + 1);
+  }
+  const term = query.trim().toLowerCase();
+  const prepared = prepareInventory(items, wishlistOnly);
+  const sheets = !term ? prepared.sheets : prepared.sheets.map(s => ({...s, items:s.items.filter(row => {
+    const number = inventoryNumber(projectId,row);
+    return [row.itemNumber,row.item,row.originLocation,row.destinationLocation,row.disposition || 'Undecided',
+      row.trackingStatus || 'Not started',number,number.replace(/-/g,'')].some(v => v?.toLowerCase().includes(term));
+  })}));
+  const results = sheets.flatMap(s => s.items);
   const sheet = sheets.find(s => s.category === category)!;
   const selected = sheet.items.find(r => r.id === options);
   const removing = items.filter(r => deleting?.has(r.id));
   const wishlistCount = items.filter(i => i.wishlist).length;
 
   function change(fn: (rows: InventoryItem[]) => InventoryItem[]) {
+    if (!editable) return;
     updateDocuments(projectId, current => {
       if (isFinal) {
         const saved = current.finalInventory ?? final ?? { items: [] };
@@ -77,12 +113,14 @@ export function ProjectInventoryPage() {
   }
 
   function saveFinal(value: FinalInventory) {
+    if (!editable) return;
     updateDocuments(projectId, current => ({ ...current, finalInventory: value }));
   }
 
   function startFinal(value: FinalInventory) {
     saveFinal(value);
     setSourceOpen(false);
+    setQuery('');
     setWishlistOnly(false);
     openSheet(value.items[0]?.category ?? 'furniture');
   }
@@ -92,6 +130,7 @@ export function ProjectInventoryPage() {
     if (replace && isFinal) saveFinal({ items: rows });
     else change(current => replace ? rows : [...current, ...rows]);
     setImportOpen(false);
+    setQuery('');
     setWishlistOnly(false);
     openSheet(rows[0].category ?? 'furniture');
     setNotice('Imported ' + counts(rows.length) + ' into ' + version + ' Inventory.');
@@ -100,10 +139,21 @@ export function ProjectInventoryPage() {
   function switchVersion(next: InventoryVersion) {
     if (version === next) return;
     setVersion(next);
+    setQuery('');
     setNotice('');
     setWishlistOnly(false);
     const target = next === 'Initial' ? docs.furniture : final?.items;
     openSheet(target?.some(r => !r.category || r.category === 'furniture') ? 'furniture' : target?.[0]?.category ?? 'furniture');
+  }
+
+  function editCompared(target: InventoryVersion, row: InventoryItem) {
+    setCompareOpen(false);
+    setQuery('');
+    setWishlistOnly(false);
+    setVersion(target);
+    openSheet(row.category ?? 'furniture');
+    setExpanded(row.id);
+    setFocusItem(row.id);
   }
 
   function confirmRemove() {
@@ -125,6 +175,7 @@ export function ProjectInventoryPage() {
   }
 
   function addRow() {
+    setQuery('');
     const row = emptyInventoryItem(sheet, wishlistOnly);
     change(rows => [...rows, row]);
     setExpanded(row.id);
@@ -136,6 +187,7 @@ export function ProjectInventoryPage() {
   }
 
   function moveRow(row: Row, dest: InventorySheet) {
+    setQuery('');
     change(rows => moveInventoryItem(rows, row.id, dest.category));
     openSheet(dest.category);
     setExpanded(row.id);
@@ -147,7 +199,7 @@ export function ProjectInventoryPage() {
     const short = ['itemNumber', 'width', 'depth', 'height'].includes(field);
     const common = {
       'aria-label': fieldNames[field],
-      value: row[field],
+      value: row[field], disabled:!editable,
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => patch(row.id, { [field]: e.target.value }),
       className: 'block w-full min-w-0 text-teal-900 focus:outline-none focus:ring-inset focus:ring-2 focus:ring-teal-500 ' +
         (wide ? 'bg-transparent px-2 py-2.5 !text-sm focus:bg-white ' : 'min-h-[44px] bg-white border border-ios-gray-300 rounded-xl px-3 py-2 text-base ') +
@@ -172,13 +224,31 @@ export function ProjectInventoryPage() {
     </div>;
   };
   const wishlist = (row: Row) => (
-    <button type="button" onClick={() => patch(row.id, { wishlist: !row.wishlist })}
+    <button type="button" disabled={!editable} onClick={() => patch(row.id, { wishlist: !row.wishlist })}
       aria-pressed={row.wishlist} aria-label={(row.wishlist ? 'Remove from wishlist' : 'Add to wishlist') + ' · ' + (row.item || row.itemNumber)}
       className="flex h-11 w-full min-w-10 items-center justify-center text-teal-700 hover:bg-teal-50 rounded-lg">
       <HeartIcon filled={row.wishlist} className={'w-5 h-5 ' + (row.wishlist ? '' : 'text-ios-gray-400')} />
     </button>
   );
-  const actions = (row: Row) => (
+  const track = (row: Row) => {
+    const count = photoCounts.get(physicalId(row)) ?? 0;
+    const number = inventoryNumber(projectId,row);
+    return <button type="button" title={'ID ' + number} aria-label={'Track ' + (row.item || row.itemNumber) + ' · ' + number}
+      className="min-h-11 flex items-center justify-between gap-1 flex-wrap lg:block w-full text-left text-xs px-2 py-1 rounded-lg hover:bg-teal-50 text-teal-800"
+      onClick={() => {
+        if (preview) { setNotice('Save Final before adding photos or tracking a preview item.'); return; }
+        setTrackingId(row.id);
+      }}>
+      <span className="flex items-center gap-1 font-semibold flex-wrap">
+        <svg aria-hidden="true" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 24 24">
+          <path d="M3 6h4l2-3h6l2 3h4v14H3Z"/><circle cx="12" cy="13" r="4"/>
+        </svg>
+        {count > 0 && count} {row.disposition || 'Track item'}{row.trackingStatus && ' · ' + row.trackingStatus}
+      </span>
+      <span className="block lg:mt-0.5 text-[11px] lg:text-[10px] tabular-nums text-ios-gray-600">{number}</span>
+    </button>;
+  };
+  const actions = (row: Row) => editable && (
     <div className="flex items-center font-semibold">
       <button type="button" className="min-h-11 flex-1 text-teal-700 rounded-lg hover:bg-teal-50"
         title="Move to another section" onClick={() => setOptions(row.id)} aria-label={'Options for ' + (row.item || row.itemNumber)}>
@@ -204,7 +274,7 @@ export function ProjectInventoryPage() {
             </button>
           ))}
         </div>
-        {isFinal && <button type="button" onClick={() => setSourceOpen(true)}
+        {isFinal && editable && <button type="button" onClick={() => setSourceOpen(true)}
           className="ml-auto text-teal-700 bg-teal-50 px-3 min-h-11 rounded-xl text-xs sm:text-sm hover:bg-teal-100">
           {newer ? 'Review new plan' : 'Sync from plan'}
         </button>}
@@ -213,9 +283,9 @@ export function ProjectInventoryPage() {
         {source && <span className="truncate" title={source.name}>
           {attached === -1 ? 'File removed · Saved copy' : final?.edited ? 'Edited' : docs.finalInventory ? 'Saved' : 'Preview'} · {source.name}
         </span>}
-        {auto.inventory && !docs.finalInventory && <button type="button" onClick={() => saveFinal(auto.inventory!)}
+        {editable && auto.inventory && !docs.finalInventory && <button type="button" onClick={() => saveFinal(auto.inventory!)}
           className="ml-auto shrink-0 font-semibold min-h-9 text-teal-700">Save Final</button>}
-        {!!removed.length && <button type="button" onClick={() => setSelection('restore')}
+        {editable && !!removed.length && <button type="button" onClick={() => setSelection('restore')}
           className="ml-auto shrink-0 font-semibold min-h-9 text-teal-700">Restore ({removed.length})</button>}
       </div>}
       <div className="bg-white border-b border-ios-gray-200">
@@ -239,21 +309,32 @@ export function ProjectInventoryPage() {
           <HeartIcon filled={wishlistOnly} className="w-4 h-4" /><span className="hidden min-[390px]:inline">Wishlist</span>
         </button>
         <button type="button" aria-label="Remove items" title="Remove items" onClick={() => setSelection('remove')}
-          disabled={!items.length || (wishlistOnly && !wishlistCount)}
+          disabled={!editable || !results.length}
           className="ml-auto min-h-10 min-w-10 sm:px-3 flex gap-1.5 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-40">
           <TrashIcon /><span className="hidden sm:inline">Remove items</span>
         </button>
-        <button type="button" onClick={() => { setNotice(''); setImportOpen(true); }} disabled={auto.loading}
+        <button type="button" onClick={() => { setNotice(''); setImportOpen(true); }} disabled={auto.loading || !editable}
           className="min-h-10 px-2 sm:px-3 rounded-lg bg-ios-gray-100 text-teal-800 hover:bg-ios-gray-200 disabled:opacity-40">Import</button>
-        <button type="button" onClick={() => setExportOpen(true)} disabled={(wishlistOnly && !wishlistCount) || (isFinal && !items.length)}
+        <button type="button" onClick={() => setExportOpen(true)} disabled={!!(wishlistOnly || term || isFinal) && !results.length}
           className="min-h-10 px-2 sm:px-3 rounded-lg bg-ios-gray-100 text-teal-800 hover:bg-ios-gray-200 disabled:opacity-40">Export</button>
-        <button type="button" onClick={addRow} disabled={auto.loading}
+        <button type="button" onClick={addRow} disabled={auto.loading || !editable}
           className="min-h-10 px-2 sm:px-3 rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40">+ Add Item</button>
+      </div>
+      <div className="flex gap-1.5 bg-white px-2 sm:px-4 py-1.5 items-center border-b border-ios-gray-200">
+        <input type="search" aria-label="Search all inventory sections" placeholder={wide ? 'Search by item, room, ID or status' : 'Item or ID'}
+          className="flex-1 min-w-0 px-2 bg-ios-gray-100 rounded-lg text-base sm:text-sm min-h-10"
+          value={query} onChange={e => setQuery(e.target.value)} />
+        <button type="button" onClick={() => setCompareOpen(true)}
+          className="min-h-10 rounded-lg bg-teal-50 text-teal-800 hover:bg-teal-100 px-2 text-xs sm:text-sm font-semibold">Compare</button>
+        <button type="button" disabled={!results.length || preview}
+          className="min-h-10 rounded-lg bg-teal-50 text-teal-800 hover:bg-teal-100 px-2 text-xs sm:text-sm font-semibold disabled:opacity-40"
+          onClick={() => setPrintOpen(true)}>Print &amp; QR</button>
       </div>
       {notice && <div role="status" className="px-4 py-2 text-sm bg-teal-50 text-teal-900">{notice}</div>}
       <datalist id="inventory-locations">{locations.map(loc => <option key={loc} value={loc} />)}</datalist>
       <div key={version + category} className="flex-1 min-h-0 overflow-auto p-3 lg:px-4 lg:pt-0">
         {auto.loading ? <p role="status" className="p-8 text-center text-teal-800">Reading floor plan…</p>
+        : isFinal && !final && !editable ? <p className="p-6 text-center text-sm">No saved Final Inventory.</p>
         : isFinal && !final ? (
           <div className="mx-auto max-w-sm text-center my-6 sm:my-12 px-4 py-6 bg-white rounded-2xl shadow-sm">
             <h2 className="text-lg font-bold text-teal-900">Start Final Inventory</h2>
@@ -274,23 +355,26 @@ export function ProjectInventoryPage() {
         ) : !sheet.items.length ? (
           <div className="text-center py-14 px-4">
             <h2 className="text-base font-semibold text-teal-900">{categoryNames[category]}</h2>
-            <p className="text-ios-gray-600 text-sm mt-1 mb-4">{wishlistOnly ? 'No wishlist items in this section.' : 'No items in this section yet.'}</p>
-            <button type="button" onClick={() => wishlistOnly ? setWishlistOnly(false) : addRow()}
+            <p className="text-ios-gray-600 text-sm mt-1 mb-4">{term ? results.length ? 'Matches in other sections' : 'No matching items' : wishlistOnly ? 'No wishlist items in this section.' : 'No items in this section yet.'}</p>
+            {term && sheets.filter(s => s.items.length).map(s => <button key={s.category} type="button"
+              className="block w-full min-h-11 text-teal-800 text-sm font-semibold" onClick={() => openSheet(s.category)}>
+              {categoryNames[s.category]} ({s.items.length})</button>)}
+            {(term || wishlistOnly || editable) && <button type="button" onClick={() => term ? setQuery('') : wishlistOnly ? setWishlistOnly(false) : addRow()}
               className="bg-teal-600 text-white px-5 py-3 rounded-xl font-semibold min-h-[44px]">
-              {wishlistOnly ? 'Show all items' : 'Add First Item'}
-            </button>
+              {term ? 'Clear search' : wishlistOnly ? 'Show all items' : 'Add First Item'}
+            </button>}
           </div>
         ) : wide ? (
-          <table aria-label={categoryNames[category]} className="w-full min-w-[890px] table-fixed border-separate border-spacing-0 bg-white text-sm">
+          <table aria-label={categoryNames[category]} className="w-full min-w-[1010px] table-fixed border-separate border-spacing-0 bg-white text-sm">
             <colgroup>
-              <col className="w-14" /><col className="w-[19%]" /><col span={3} className="w-16" />
-              <col className="w-11" /><col span={2} className="w-[15%]" /><col /><col className="w-20" />
+              <col className="w-14" /><col className="w-[17%]" /><col span={3} className="w-16" />
+              <col className="w-11" /><col span={2} className="w-[13%]" /><col /><col className="w-[132px]" /><col className="w-20" />
             </colgroup>
             <thead className="sticky top-0 z-10 bg-teal-50 text-xs text-teal-900">
-              <tr>{['#','Item','W','D','H','Wishlist','Origination Location','Destination Location','Comments','Actions'].map((label,i) =>
+              <tr>{['#','Item','W','D','H','Wishlist','Origination Location','Destination Location','Comments','Tracking & photos','Actions'].map((label,i) =>
                 <th key={label} scope="col" className={'py-3 px-2 border-b border-teal-100 ' + ([1,6,7,8].includes(i) ? 'text-left' : 'text-center')}>
                   {i === 5 ? <span className="flex justify-center"><span className="sr-only">Wishlist</span><HeartIcon filled className="w-4 h-4" /></span>
-                    : i === 9 ? <span className="sr-only">Actions</span> : label}
+                    : i === 10 ? <span className="sr-only">Actions</span> : label}
                 </th>)}</tr>
             </thead>
             <tbody>
@@ -299,6 +383,7 @@ export function ProjectInventoryPage() {
                   {fields.slice(0,5).map(f => <td key={f} className={CELL}>{editor(row,f)}</td>)}
                   <td className={CELL}>{wishlist(row)}</td>
                   {fields.slice(5).map(f => <td key={f} className={CELL}>{editor(row,f)}</td>)}
+                  <td className={CELL}>{track(row)}</td>
                   <td className={CELL}>{actions(row)}</td>
                 </tr>
               ))}
@@ -327,6 +412,7 @@ export function ProjectInventoryPage() {
                   </button>
                   <div className="w-11">{wishlist(row)}</div>
                 </div>
+                <div className="px-2 border-t border-ios-gray-100">{track(row)}</div>
                 {open && <div className="grid grid-cols-3 gap-3 border-t border-ios-gray-200 p-3">
                   {fields.map(f => <label key={f} className={f === 'item' ? 'col-span-2' : fields.indexOf(f)>=5 ? 'col-span-3' : ''}>
                     <span className="block text-xs font-semibold text-ios-gray-600 mb-1">{f === 'depth' ? 'Depth / R' : fieldNames[f]}</span>
@@ -338,9 +424,12 @@ export function ProjectInventoryPage() {
             })}
           </div>
         )}
-        {!!sheet.items.length && <button type="button" onClick={addRow}
+        {editable && !!sheet.items.length && <button type="button" onClick={addRow}
           className="mt-3 w-full min-h-[44px] rounded-xl border border-dashed border-teal-300 text-teal-700 font-semibold text-sm hover:bg-teal-50">+ Add Item</button>}
       </div>
+      {compareOpen && <InventoryComparison project={activeProject} final={final} close={() => setCompareOpen(false)} edit={editCompared} />}
+      {tracking && <InventoryTracking project={activeProject} row={tracking} version={version} close={() => setTrackingId(undefined)} />}
+      {printOpen && <InventoryPrintSheet project={activeProject} rows={results} version={version} filtered={!!term || wishlistOnly} close={() => setPrintOpen(false)} />}
       {selected && <Sheet title={selected.item || 'Item ' + selected.itemNumber} close={() => setOptions(undefined)}>
         <p className="text-sm text-ios-gray-600">Move to another section</p>
         {sheets.filter(s => s.category !== category).map(dest => <button key={dest.category} type="button"
@@ -348,10 +437,11 @@ export function ProjectInventoryPage() {
       </Sheet>}
       {sourceOpen && <FinalSourceSheet project={activeProject} close={() => setSourceOpen(false)} apply={startFinal} />}
       {selection && <SelectItemsSheet restore={selection === 'restore'} close={() => setSelection(undefined)}
-        rows={selection === 'restore' ? removed : items.filter(row => !wishlistOnly || row.wishlist)}
+        rows={selection === 'restore' ? removed : results}
         apply={ids => {
           if (selection === 'restore' && final) {
             saveFinal(restoreFinalRows(final, ids));
+            setQuery('');
             openSheet(removed.find(r => ids.has(r.id))?.category ?? 'furniture');
             setWishlistOnly(false);
           } else setDeleting(ids);

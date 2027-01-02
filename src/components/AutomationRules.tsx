@@ -15,8 +15,9 @@ const digits = [
 ] as const;
 const groups: [string, RuleGroup[]][] = [
   ['Scheduling & readiness', ['planning', 'staffing', 'checklist', 'readiness', 'inventory', 'supplies']],
+  ['Move coordination', ['coordinators', 'contractors', 'stops']],
   ['Client messages', ['confirmation', 'tomorrow', 'followup', 'thanks']],
-  ['Relationships & wrap-up', ['crm', 'inactivity', 'closeout']],
+  ['Relationships & wrap-up', ['crm', 'inactivity', 'hours', 'closeout']],
 ];
 
 function RuleEditor({ rule, change, remove }: {

@@ -4,7 +4,7 @@ import { resolveContact } from './contacts';
 import { projectCommunity, communityMembers } from './communities';
 import { shiftTimeRange } from './dateUtils';
 import { defaultStartFor, startTimeLookup } from './shiftStartTimes';
-import type { ChecklistTemplateSection, CommunityGroup, CrmContact, Project, ProjectChecklist, ScheduleEntry, ShiftTimeSettings } from '../types';
+import type { ChecklistTemplateSection, CommunityGroup, CrmRelationship, CrmContact, Project, ProjectChecklist, ScheduleEntry, ShiftTimeSettings } from '../types';
 
 export const projectLabel = (p: Project) => p.inputs.clientName?.trim() || p.inputs.projectName?.trim() || 'Untitled project';
 const isMove = (e: ScheduleEntry) => e.phaseId === 'phase-5-1' || e.phaseId === 'phase-5-2';
@@ -63,9 +63,10 @@ export function preferredVisit(moves: MoveVisit[], projectId: string | null, tod
 }
 
 /** Resolve only intentionally linked project contacts, never the full community directory. */
-export function moveContacts(project: Project, crm: CrmContact[], groups: CommunityGroup[] = []) {
+export function moveContacts(project: Project, crm: CrmContact[], groups: CommunityGroup[] = [], relationships: CrmRelationship[] = []) {
   // The community panel already shows the office and its current members.
   // Keep project-only contacts even when they have a similar name.
+  const blocked = new Set(relationships.filter(r => r.status === 'Do not contact').map(r => r.id));
   const office = projectCommunity(project.inputs, crm);
   const displayed = new Set(office ? communityMembers(office, crm, groups.find(g => g.id === office.id))
     .map(m => m.contact.id) : []);
@@ -74,13 +75,15 @@ export function moveContacts(project: Project, crm: CrmContact[], groups: Commun
     const { details, missing } = resolveContact(row, crm);
     if (missing) return [];
     const numbers = new Map<string, { label: string; number: string; href: string }>();
+    const restricted = !!row.crmId && blocked.has(row.crmId);
     for (const [label, number] of [['Cell', details.cellPhone], ['Work', details.workPhone]]) {
+      if (restricted) break;
       const dial = number?.split(/(?:ext\.?|x)\s*\d+$/i)[0].replace(/\D/g, '');
       if (dial && !numbers.has(dial)) {
         numbers.set(dial, { label, number, href: 'tel:' + (number.trim().startsWith('+') ? '+' : '') + dial });
       }
     }
-    return [{ id: row.id, name: details.name, company: details.company, type: details.contactType, phones: [...numbers.values()] }];
+    return [{ id: row.id, restricted, name: details.name, company: details.company, type: details.contactType, phones: [...numbers.values()] }];
   });
 }
 

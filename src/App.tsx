@@ -1,3 +1,5 @@
+import { DeviceSyncStatus } from './components/DeviceSyncStatus';
+import { InventoryLink } from './components/InventoryLink';
 import { AppProvider, useApp } from './store/AppContext';
 import { AuthProvider, useAuth } from './store/AuthContext';
 import { SignInPage } from './pages/SignInPage';
@@ -67,6 +69,8 @@ function AppContent() {
    */
   return (
     <div className="flex flex-col h-screen h-[100dvh] overflow-hidden bg-ios-gray-100 lg:pl-64">
+      <DeviceSyncStatus />
+      <InventoryLink />
       <HamburgerMenu />
       <Sidebar />
       {state.access.level !== 'team' && ['schedule', 'calendar', 'staffing'].includes(state.activeTab) && <ScheduleSyncNotice />}

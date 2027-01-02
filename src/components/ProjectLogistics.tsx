@@ -3,7 +3,7 @@ import type { MoveStop, Project, ProjectContractor } from '../types';
 import { useApp } from '../store/AppContext';
 import { dayLabel } from '../lib/crmRelationships';
 import { projectLabel } from '../lib/moveDay';
-import { changeRow, contractorPeople, moveContractors, orderedStops, phoneHref, placements, reorderStop } from '../lib/projectLogistics';
+import { changeRow, contractorConfirmed, contractorPeople, moveContractors, orderedStops, phoneHref, placements, reorderStop, setContractorConfirmation } from '../lib/projectLogistics';
 import { ContractorForm } from './ContractorForm';
 import { StopForm } from './MoveStops';
 
@@ -45,9 +45,44 @@ function EntryDialog({ title, project, error, close, children }: {
   );
 }
 
-function Provider({ provider, edit, remove }: { provider: ProjectContractor; edit?: () => void; remove: () => void }) {
+function Confirmation({ project, provider }: { project: Project; provider: ProjectContractor }) {
+  const { state, canEditProject, saveLogistics } = useApp();
+  const [error, setError] = useState('');
+  const confirmed = contractorConfirmed(provider, project, state.shiftTimes);
+  const label = confirmed ? 'Undo confirmation' : provider.date ? 'Mark confirmed' : 'Confirm all move days';
+  const scope = provider.date ? dayLabel(provider.date) : 'All move days';
+  function toggle() {
+    setError('');
+    try {
+      const latest = state.projects.find(p => p.id === project.id);
+      if (!latest || !canEditProject(latest)) throw new Error('This project is no longer editable.');
+      const contractors = setContractorConfirmation(latest, provider, !confirmed, state.shiftTimes);
+      if (!saveLogistics(latest.id, { contractors })) throw new Error('Could not update this contractor.');
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not update this contractor.');
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <span className={'font-semibold rounded-md px-2 py-1 ' +
+          (confirmed ? 'bg-teal-100 text-teal-900' : 'bg-amber-50 text-amber-900')}>
+          {confirmed ? 'Confirmed' : 'Pending'}
+        </span>
+        {confirmed ? <time className={small} dateTime={provider.confirmedAt}>
+          {new Date(provider.confirmedAt!).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+        </time> : provider.confirmedAt && <span className="text-amber-900">Check the updated schedule</span>}
+      </div>
+      {canEditProject(project) && <button type="button" className={confirmed ? quiet + ' text-teal-700' : button}
+        aria-label={label + ' for ' + provider.company + ' · ' + scope} onClick={toggle}>{label}</button>}
+      {error && <p role="alert" className="w-full text-xs text-rose-700">{error}</p>}
+    </div>
+  );
+}
+
+function Provider({ project, provider, edit, remove }: { project: Project; provider: ProjectContractor; edit?: () => void; remove: () => void }) {
   const { state } = useApp();
-  const people = contractorPeople(provider, state.crmContacts);
+  const people = contractorPeople(provider, state.crmContacts, state.crmRelationships);
   const title = provider.company || provider.service;
   return (
     <article className="p-3 sm:p-4 space-y-2">
@@ -62,6 +97,7 @@ function Provider({ provider, edit, remove }: { provider: ProjectContractor; edi
         </div>}
       </div>
       <p className={small}>{when(provider)}</p>
+      <Confirmation project={project} provider={provider} />
       {provider.notes && <p className="text-sm whitespace-pre-wrap">{provider.notes}</p>}
       {!people.length && <p className={small}>No contacts added yet.</p>}
       {people.map(p => (
@@ -71,6 +107,7 @@ function Provider({ provider, edit, remove }: { provider: ProjectContractor; edi
             {p.primary && <span className="rounded bg-teal-100 px-1.5 py-1 text-[11px] text-teal-800 font-medium">Move Day contact</span>}
           </div>
           {p.role && p.name !== p.role && <p className="text-sm text-ios-gray-600">{p.role}</p>}
+          {p.blocked && <p className="text-xs text-rose-700">Do not contact</p>}
           {p.missing && <p className={small}>Edit the contractor to reconnect this person.</p>}
           <div className="flex flex-wrap gap-1.5 mt-1">
             {p.phones.map(n => <a key={n.href} href={n.href} className={button + ' max-w-full'}
@@ -97,18 +134,21 @@ export function ContractorShortcuts({ project, date, open }: Props & { open: () 
         <span className="text-sm text-teal-700 font-medium">All contacts ›</span>
       </button>
       {providers.map(c => {
-        const people = contractorPeople(c, state.crmContacts);
-        const person = people.find(p => !p.missing && p.phones.length) || people[0];
+        const people = contractorPeople(c, state.crmContacts, state.crmRelationships);
+        const person = people.find(p => p.phones.length) ?? people.find(p => !p.blocked && !p.missing);
         const phone = person?.phones[0];
         return (
-          <div key={c.id} className="flex items-center gap-2 px-4 py-2">
-            <button type="button" className="text-left min-w-0 min-h-11 flex-1" onClick={open}>
-              <span className="block font-semibold text-sm">{[c.company, c.service].filter(Boolean).join(' · ')}</span>
-              {c.time && <span className="block text-xs font-semibold text-teal-700">{c.time}</span>}
-              {person && <span className="block text-[13px] text-ios-gray-600">{[person.name, person.name !== person.role && person.role].filter(Boolean).join(' · ')}</span>}
-            </button>
-            {phone && <a href={phone.href} aria-label={'Call ' + person.name + ' ' + phone.display}
-              className={button + ' shrink-0'}>Call</a>}
+          <div key={c.id} className="px-4 py-2 space-y-1">
+            <div className="flex items-center gap-2">
+              <button type="button" className="text-left min-w-0 min-h-11 flex-1" onClick={open}>
+                <span className="block font-semibold text-sm">{[c.company, c.service].filter(Boolean).join(' · ')}</span>
+                <span className="block text-xs font-semibold text-teal-700">{when(c)}</span>
+                {person && <span className="block text-[13px] text-ios-gray-600">{[person.name, person.name !== person.role && person.role].filter(Boolean).join(' · ')}</span>}
+              </button>
+              {phone && <a href={phone.href} aria-label={'Call ' + person.name + ' ' + phone.display}
+                className={button + ' shrink-0'}>Call</a>}
+            </div>
+            <Confirmation project={project} provider={c} />
           </div>
         );
       })}
@@ -160,6 +200,7 @@ export function ProjectLogistics({ project, date, mode = 'inputs' }: Props & { m
   const editable = canEditProject(project);
   const all = project.inputs.contractors ?? [];
   const providers = moveContractors(project, date);
+  const pending = all.filter(c => !contractorConfirmed(c, project, state.shiftTimes)).length;
   const others = all.filter(c => !providers.includes(c));
   const stops = project.inputs.extraStops ?? [];
   const showProviders = mode !== 'route';
@@ -185,7 +226,7 @@ export function ProjectLogistics({ project, date, mode = 'inputs' }: Props & { m
   const addProvider = <button type="button" className={button} onClick={() => open({ type: 'contractor' })}>+ Contractor</button>;
   const addStop = <button type="button" className={button} onClick={() => open({ type: 'stop' })}>+ Stop</button>;
   const providerRow = (c: ProjectContractor) => (
-    <Provider key={c.id} provider={c} edit={editable ? () => open({ type: 'contractor', initial: c }) : undefined} remove={() => {
+    <Provider key={c.id} project={project} provider={c} edit={editable ? () => open({ type: 'contractor', initial: c }) : undefined} remove={() => {
       if (window.confirm('Remove ' + (c.company || c.service) + ' and its contacts from this project? CRM entries will be kept.')) {
         save(() => ({ contractors: changeRow(all, c) }), 'Contractor removed.');
       }
@@ -220,7 +261,10 @@ export function ProjectLogistics({ project, date, mode = 'inputs' }: Props & { m
         </details>}
       </div>}
       {showBoth && !!all.length && <details className="border-t border-ios-gray-200" open={mode === 'inputs'}>
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Contractors ({all.length}) · {all.map(c => c.company || c.service).join(', ')}</summary>
+        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Contractors ({all.length})
+          <span className={pending ? 'text-amber-800' : 'text-teal-700'}> · {pending ? pending + ' pending' : 'All confirmed'}</span>
+          {' · ' + all.map(c => c.company || c.service).join(', ')}
+        </summary>
         <div className="divide-y divide-ios-gray-200">{all.map(providerRow)}</div>
       </details>}
       {showStops && !!stops.length && <details className="border-t border-ios-gray-200" open={mode === 'inputs'}>
@@ -235,7 +279,8 @@ export function ProjectLogistics({ project, date, mode = 'inputs' }: Props & { m
         project={project} error={error} close={close}>
         {editor.type === 'contractor' ?
           <ContractorForm project={project} initial={editor.initial} onCancel={close} onSave={value =>
-            save(() => ({ contractors: changeRow(all, editor.initial, value) }), 'Contractor saved.')} /> :
+            save(() => ({ contractors: changeRow(all, editor.initial, value) }),
+              editor.initial?.confirmedAt && !value.confirmedAt ? 'Contractor saved. Confirmation reset.' : 'Contractor saved.')} /> :
           <StopForm project={project} initial={editor.initial} onCancel={close} onSave={value =>
             save(() => ({ extraStops: changeRow(stops, editor.initial, value) }), 'Stop saved.')} />}
       </EntryDialog>}

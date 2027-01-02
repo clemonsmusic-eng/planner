@@ -67,9 +67,14 @@ export function CrmSavedViews({ options, visible, apply }: {
               onClick={() => { apply(view.options, view.visible); dialog.current?.close(); }}>
               {view.name}
               <span className="block font-normal text-xs text-ios-gray-600">
-                {[views[view.options.view], view.options.type, view.options.relationship, view.options.query].filter(Boolean).join(' · ')}
+                {[views[view.options.view], view.options.type, view.options.relationship, view.options.query,
+                  columns.find(c => c.key === view.options.sort)?.label + (view.options.descending ? ' ↓' : ' ↑')].filter(Boolean).join(' · ')}
               </span>
             </button>
+            <button className="min-h-[44px] text-teal-800" aria-label={'Update saved view ' + view.name}
+              onClick={() => { if (window.confirm('Replace “' + view.name + '” with the current search, filters, sort and columns?')) {
+                update(saved.map(s => s === view ? { name: s.name, options, visible } : s));
+              } }}>Update</button>
             <button className="min-h-[44px] text-red-700" aria-label={'Remove saved view ' + view.name}
               onClick={() => { if (window.confirm('Remove “' + view.name + '” from saved views?')) update(saved.filter(s => s !== view)); }}>Remove</button>
           </li>)}

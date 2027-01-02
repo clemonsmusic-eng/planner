@@ -46,7 +46,7 @@ export function usePlanInventory(project: Project | null | undefined, file?: Pro
   const inventory = useMemo(() => current?.entries && file
     ? mirrorPlan(normalizeDocuments(project?.documents), file, current.entries)
     : undefined, [current, file, project?.documents]);
-  return { inventory, error: current?.error, loading: Boolean(file && !current) };
+  return { inventory, entries: current?.entries, error: current?.error, loading: Boolean(file && !current) };
 }
 
 const primary = 'w-full min-h-[44px] rounded-xl px-3 font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-40';

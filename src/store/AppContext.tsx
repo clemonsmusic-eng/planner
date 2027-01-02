@@ -44,7 +44,7 @@ import { deleteFile } from '../lib/fileStore';
 // ─── Actions ──────────────────────────────────────────────────────────────────
 
 type Action =
-  | { type: 'SET_ACTIVE_TAB'; tab: TabName; crmCommunityId?: string; crmContactId?: string; moveDayDate?: string; staffingDate?: string }
+  | { type: 'SET_ACTIVE_TAB'; tab: TabName; crmCommunityId?: string; crmContactId?: string; moveDayDate?: string; moveDayView?: AppState['moveDayView']; staffingDate?: string; automationProjectId?: string; automationWrapUp?: boolean; automationView?: AppState['automationView'] }
   | { type: 'SET_PROJECT_LIST_FILTER'; filter: ProjectStatus | 'all' }
   | { type: 'SET_ACTIVE_PROJECT'; id: string | null }
   | { type: 'CREATE_PROJECT'; project: Project }
@@ -80,7 +80,8 @@ function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'SET_ACTIVE_TAB':
       return { ...state, activeTab: action.tab, crmCommunityId: action.crmCommunityId, crmContactId: action.crmContactId,
-        moveDayDate: action.moveDayDate, staffingDate: action.staffingDate };
+        moveDayDate: action.moveDayDate, moveDayView: action.moveDayView, staffingDate: action.staffingDate,
+        automationProjectId: action.automationProjectId, automationWrapUp:action.automationWrapUp, automationView: action.automationView };
 
     case 'SET_PROJECT_LIST_FILTER':
       return { ...state, projectListFilter: action.filter === 'all' ? 'active' : action.filter };

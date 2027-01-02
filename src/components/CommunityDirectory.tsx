@@ -1,10 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CommunityGroup, CrmContact } from '../types';
 import { useApp, useBeforeUnload } from '../store/AppContext';
-import { communityMembers, communityName, communityRecords, emptyGroup, isCommunity, setMembership } from '../lib/communities';
+import { cleanMoveRules, ruleFields, ruleKeys, communityMembers, communityName, communityRecords, emptyGroup, isCommunity, setMembership } from '../lib/communities';
 import { contactSummary } from '../lib/contacts';
 import { equal } from '../lib/sameStoredValue';
 import { CrmContactEditor } from './CrmContactEditor';
+import { ProjectHistory } from './ProjectHistory';
 
 const field = 'block min-h-11 w-full min-w-0 rounded-lg border border-ios-gray-300 bg-white px-3 py-2 text-base font-normal focus:outline-teal-700';
 const action = 'min-h-11 rounded-lg px-3 font-semibold text-[13px] text-teal-800 bg-teal-50 hover:bg-teal-100';
@@ -68,6 +69,7 @@ export function CommunityDirectory({ initialId, close }: { initialId?: string; c
   const [edit, setEdit] = useState<CrmContact | 'new' | null>(null);
   const [search, setSearch] = useState<string | null>(null);
   const [pending, setPending] = useState<{ base?: CommunityGroup; value: CommunityGroup }>();
+  const [showHistory, setShowHistory] = useState(false);
   const [notice, setNotice] = useState('');
   const community = crmContacts.find(c => c.id === id);
   const current = communityGroups.find(g => g.id === id);
@@ -98,10 +100,11 @@ export function CommunityDirectory({ initialId, close }: { initialId?: string; c
     setPending(undefined);
     setNotice('');
     setSearch(null);
+    setShowHistory(false);
     setId(undefined);
   }
   function save() {
-    if (!dirty || stale || !saveCommunityGroup(group, pending?.base)) return false;
+    if (!dirty || stale || !saveCommunityGroup({ ...group, moveRules: cleanMoveRules(group.moveRules) }, pending?.base)) return false;
     setNotice('Group saved.');
     setPending(undefined);
     setSearch(null);
@@ -133,6 +136,31 @@ export function CommunityDirectory({ initialId, close }: { initialId?: string; c
             <button className={action} onClick={() => setEdit(community)}>Edit contact</button>
           </div> : <>
           <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="flex gap-2 items-center px-4 py-2 justify-between text-sm">
+              {community.address ? <a href={'https://maps.apple.com/?q=' + encodeURIComponent(community.address)}
+                target="_blank" rel="noreferrer" className="py-2 text-teal-700 underline">{community.address}</a> :
+                <span className="text-ios-gray-600">No address saved</span>}
+              <button className={action + ' shrink-0'} disabled={stale} onClick={() => editContact(community)}>Edit address</button>
+            </div>
+            <details className="border-y border-ios-gray-200 px-4">
+              <summary className="py-3 text-sm font-semibold text-teal-800 cursor-pointer">Move requirements
+                <span className="font-normal"> · {Object.keys(cleanMoveRules(group.moveRules) ?? {}).length} of 4</span>
+              </summary>
+              <p className="text-xs text-ios-gray-600">These instructions appear in Move Day for every project here. Save changes with Save group.</p>
+              <div className="space-y-3 py-3">
+                {ruleKeys.map(k => <label key={k} className="block text-sm font-medium">
+                  {ruleFields[k].label}
+                  <textarea className={field + ' mt-1'} rows={2} value={group.moveRules?.[k] ?? ''} placeholder={ruleFields[k].example}
+                    onChange={e => update({ ...group, moveRules: { ...group.moveRules, [k]: e.target.value } })} />
+                </label>)}
+              </div>
+            </details>
+            <details className="border-b border-ios-gray-200 px-4" open={showHistory}
+              onToggle={e => setShowHistory(e.currentTarget.open)}>
+              <summary className="py-3 text-sm font-semibold text-teal-800 cursor-pointer">Upcoming moves &amp; project history</summary>
+              {showHistory && <div className="pb-3"><ProjectHistory contact={community} beforeOpen={() =>
+                !dirty || (!stale && window.confirm('Save group changes before opening a project?') && save())} /></div>}
+            </details>
             <section className="bg-teal-50 px-4 py-4">
               <label className="block text-sm font-semibold">Move Day coordinator
                 <select className={field + ' mt-2'} value={coordinator?.id ?? ''}

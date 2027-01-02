@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { isRemoteEnabled } from '../lib/supabase';
 import { Card } from './Card';
 import { ConfirmSheet } from './ConfirmSheet';
 import { deleteFile, getFile, getFileUrl, putFile } from '../lib/fileStore';
@@ -100,7 +101,7 @@ export function FileList({
     } catch {
       // Quota or a private-mode browser with IndexedDB disabled. Roll back the
       // blobs that did land so we don't leave orphans behind the metadata.
-      for (const a of added) await deleteFile(a.id, projectId);
+      for (const a of added) await deleteFile(a.id, projectId, true);
       setError("Couldn't save — the browser is out of storage for this site.");
     } finally {
       setBusy(false);
@@ -241,7 +242,7 @@ export function FileList({
       {confirmDelete && (
         <ConfirmSheet
           title="Delete file"
-          message={`Delete ${confirmDelete.name}? This can't be undone.`}
+          message={isRemoteEnabled ? `Remove ${confirmDelete.name} from the project? Uploaded files remain in private storage for recovery.` : `Delete ${confirmDelete.name}? This can't be undone.`}
           confirmLabel="Delete"
           onConfirm={() => {
             deleteFile(confirmDelete.id, projectId);
