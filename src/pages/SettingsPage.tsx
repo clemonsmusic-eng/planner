@@ -1,4 +1,6 @@
 import React, { useEffect, useLayoutEffect, useState, useRef } from 'react';
+import { ToolShortcut } from '../components/ToolShortcut';
+import { AUTOMATIONS, WEEKLY_STAFFING } from '../components/navDestinations';
 import { TemporaryAvailability } from '../components/TemporaryAvailability';
 import { TeamSyncStatus } from '../components/TeamSyncStatus';
 import { useAuth } from '../store/AuthContext';
@@ -1914,6 +1916,7 @@ function SettingsPanels({ teamOnly, draftOwner }: { teamOnly: boolean; draftOwne
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
 
+        <ToolShortcut destination={teamOnly ? WEEKLY_STAFFING : AUTOMATIONS} />
         {SETTINGS_GROUPS.filter((group) => (group.key === 'employees') === teamOnly).map((group) => {
           const panels = resolveOrder(group, subOrder).map((subKey) => {
             const sub = SUBS[subKey];

@@ -1,3 +1,5 @@
+import { ToolShortcut } from '../components/ToolShortcut';
+import { WEEKLY_STAFFING } from '../components/navDestinations';
 import { SyncNotice } from '../components/SyncNotice';
 import { ProjectDashboard } from '../components/ProjectDashboard';
 import { PlannerSearch } from '../components/PlannerSearch';
@@ -110,6 +112,7 @@ export function HomePage() {
                   </span>
                 </button>
               )}
+              <ToolShortcut destination={WEEKLY_STAFFING} />
             </div>
           </section>
         )}

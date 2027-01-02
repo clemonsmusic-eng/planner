@@ -92,7 +92,41 @@ export const DOC_DESTINATIONS: Destination[] = [
   },
 ];
 
-/** Destinations that aren't tied to a project. */
+/** Secondary pages keep their own routes for project and dashboard shortcuts. */
+export const MOVE_DAY = {
+  tab: 'move-day',
+  label: 'Move Day',
+  icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+      <path d="M2 17V5h13v12H9M15 9h4l3 5v3h-2M2 17h3m10 0h1" />
+      <circle cx="7" cy="17" r="2" /><circle cx="18" cy="17" r="2" />
+    </svg>
+  ),
+} satisfies Destination;
+
+export const WEEKLY_STAFFING = {
+  tab: 'staffing',
+  label: 'Weekly staffing',
+  hint: 'Availability, shifts and coverage',
+  icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+      <path d="M4 4v16h17M8 15v-4m5 4V5m5 10V8" />
+    </svg>
+  ),
+} satisfies Destination;
+
+export const AUTOMATIONS = {
+  tab: 'automations',
+  label: 'Automations',
+  hint: 'Reminders, follow-ups and rules',
+  icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+      <path d="M14 2 4 14h7l-1 8 10-12h-7z" />
+    </svg>
+  ),
+} satisfies Destination;
+
+/** Top-level entries shared by the desktop sidebar and phone menu. */
 export const NAV_DESTINATIONS: Destination[] = [
   {
     tab: 'home',
@@ -118,34 +152,6 @@ export const NAV_DESTINATIONS: Destination[] = [
     icon: (
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
         <path fillRule="evenodd" d="M5.75 2a.75.75 0 01.75.75V4h7V2.75a.75.75 0 011.5 0V4h.25A2.75 2.75 0 0118 6.75v8.5A2.75 2.75 0 0115.25 18H4.75A2.75 2.75 0 012 15.25v-8.5A2.75 2.75 0 014.75 4H5V2.75A.75.75 0 015.75 2zm-1 5.5c-.69 0-1.25.56-1.25 1.25v6.5c0 .69.56 1.25 1.25 1.25h10.5c.69 0 1.25-.56 1.25-1.25v-6.5c0-.69-.56-1.25-1.25-1.25H4.75z" clipRule="evenodd" />
-      </svg>
-    ),
-  },
-  {
-    tab: 'move-day',
-    label: 'Move Day',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
-        <path d="M2 17V5h13v12H9M15 9h4l3 5v3h-2M2 17h3m10 0h1" />
-        <circle cx="7" cy="17" r="2" /><circle cx="18" cy="17" r="2" />
-      </svg>
-    ),
-  },
-  {
-    tab: 'staffing',
-    label: 'Weekly staffing',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
-        <path d="M4 4v16h17M8 15v-4m5 4V5m5 10V8" />
-      </svg>
-    ),
-  },
-  {
-    tab: 'automations',
-    label: 'Automations',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
-        <path d="M14 2 4 14h7l-1 8 10-12h-7z" />
       </svg>
     ),
   },
